@@ -52,6 +52,7 @@ class FakePlatform:
         has_startup=True,
         supports_message=False,
         revert_problem=None,
+        message_problem=None,
         load_rejects=None,
         commit_rejects=None,
         rollback_rejects=None,
@@ -66,6 +67,7 @@ class FakePlatform:
         self.has_startup = has_startup
         self.supports_message = supports_message
         self.revert_problem = revert_problem
+        self.message_problem_text = message_problem
         self.load_rejects = load_rejects
         self.commit_rejects = commit_rejects
         self.rollback_rejects = rollback_rejects
@@ -88,6 +90,9 @@ class FakePlatform:
 
     def revert_in_problem(self, revert_in, replace):
         return self.revert_problem
+
+    def message_problem(self, message):
+        return self.message_problem_text
 
     def load(self, candidate):
         yield from self._step("load", candidate=candidate)
@@ -243,6 +248,17 @@ def test_commit_message_unsupported_keeps_candidate():
     with pytest.raises(UnsupportedInput) as e:
         drive(rules.commit_config(state, fake, CommitConfigInput(message="CHG-1")))
     assert e.value.field == "message" and state.candidate is not None
+    # Refused before any device command, including the read of the pending commit.
+    assert fake.calls == []
+
+
+def test_commit_message_the_platform_cannot_send_is_refused_before_any_command():
+    state = OperationState(candidate=Candidate("x", False))
+    fake = FakePlatform(supports_message=True, message_problem="cannot hold a line break")
+    with pytest.raises(UnsupportedInput) as e:
+        drive(rules.commit_config(state, fake, CommitConfigInput(message="a\nb")))
+    assert e.value.field == "message" and e.value.reason == "cannot hold a line break"
+    assert state.candidate is not None and fake.calls == []
 
 
 def test_commit_saves_and_clears_candidate():
@@ -289,7 +305,8 @@ def test_commit_unsupported_input_keeps_candidate():
     with pytest.raises(UnsupportedInput) as e:
         drive(rules.commit_config(state, fake, CommitConfigInput(revert_in=90)))
     assert e.value.field == "revert_in" and state.candidate is not None
-    assert fake.calls == ["pending_commit"]
+    # Refused before any device command, including the read of the pending commit.
+    assert fake.calls == []
 
 
 def test_commit_with_revert_in_does_not_save():
@@ -477,7 +494,7 @@ def test_configure_failure_after_load_discards_then_raises():
     with pytest.raises(UnsupportedInput) as e:
         drive(rules.configure(state, fake, ConfigureInput(config="x", revert_in=90), False))
     assert e.value.operation == "configure" and e.value.field == "revert_in"
-    assert fake.calls == ["load", "diff", "pending_commit", "discard"]
+    assert fake.calls == ["load", "diff", "discard"]
     assert state.candidate is None
 
 

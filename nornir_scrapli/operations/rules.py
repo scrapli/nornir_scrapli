@@ -212,25 +212,32 @@ def commit_config(
     Raises:
         NoCandidateLoaded: No candidate is loaded.
         PendingCommitExists: A commit already waits for confirmation.
-        UnsupportedInput: The platform cannot honor `message` or `revert_in`.
+        UnsupportedInput: The platform cannot honor `message` or `revert_in`; raised before
+            any device command.
         CommitConfigError: The device rejected the commit.
     """
     candidate = state.candidate
     if candidate is None:
         raise NoCandidateLoaded(operation=operation)
-    pending = yield from _read(platform.pending_commit(candidate), operation)
-    if pending is not None:
-        raise PendingCommitExists(operation=operation)
-    if params.message and not platform.supports_message:
-        raise UnsupportedInput(
-            operation=operation,
-            field="message",
-            reason=f"{platform.name} does not store a comment with a commit",
-        )
+    # The inputs are checked before any device command, so a refused input never depends on
+    # the device or follows a change on it.
+    if params.message:
+        if not platform.supports_message:
+            raise UnsupportedInput(
+                operation=operation,
+                field="message",
+                reason=f"{platform.name} does not store a comment with a commit",
+            )
+        problem = platform.message_problem(params.message)
+        if problem is not None:
+            raise UnsupportedInput(operation=operation, field="message", reason=problem)
     if params.revert_in is not None:
         problem = platform.revert_in_problem(params.revert_in, candidate.replace)
         if problem is not None:
             raise UnsupportedInput(operation=operation, field="revert_in", reason=problem)
+    pending = yield from _read(platform.pending_commit(candidate), operation)
+    if pending is not None:
+        raise PendingCommitExists(operation=operation)
     save_now = params.save and params.revert_in is None and platform.has_startup
     try:
         yield from platform.commit(candidate, params.message, params.revert_in, save_now)

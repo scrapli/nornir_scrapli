@@ -76,7 +76,8 @@ What the pages say about the commit:
   `revert_in_problem` follows this range.
 - `comment`: "Enclose comment-string in quotation marks", "as long as 512 bytes and must be
   typed on a single line" ([commit][commit]). No page found says how to write a `"` inside
-  the comment, so a message that contains `"`, `\` or a line break raises before the commit.
+  the comment, so `message_problem` refuses a message that contains `"`, `\` or a line
+  break, and the rules raise `UnsupportedInput` before any device command.
 - The 13.2 syntax lists `comment` and `confirmed <minutes>` as options of one `commit`
   command ([commit, 13.2][commit-13]). An example that combines both with minutes, as in
   `commit confirmed 2 comment "x"`, was not found: not verified.
@@ -115,6 +116,7 @@ PENDING_TEXT = "commit confirmed, rollback in"
 SET_PREFIXES = ("set ", "delete ")
 # Characters that a quoted Junos comment cannot hold as they are.
 UNQUOTABLE = ('"', "\\", "\n", "\r")
+MESSAGE_PROBLEM = 'a Junos commit comment cannot contain ", \\ or a line break'
 TIMER_MAX_MINUTES = 65535
 REVERT_IN_PROBLEM = "Junos confirms commits in whole minutes from 1 to 65535"
 
@@ -195,20 +197,25 @@ def _load_command(candidate: Candidate) -> str:
     return f"load merge {CANDIDATE_FILE}"
 
 
+def _message_problem(message: str) -> Optional[str]:
+    if any(char in message for char in UNQUOTABLE):
+        return MESSAGE_PROBLEM
+    return None
+
+
 def _commit_command(message: Optional[str], revert_in: Optional[int]) -> str:
     """Return the `commit` command.
 
     Raises:
-        DeviceRejected: The message cannot be written inside quotation marks.
+        ValueError: The message cannot be written inside quotation marks; the rules refuse
+            such a message before they call `commit`.
     """
     command = "commit"
     if revert_in is not None:
         command += f" confirmed {revert_in // 60}"
     if message:
-        if any(char in message for char in UNQUOTABLE):
-            raise DeviceRejected(
-                'a Junos commit comment cannot contain ", \\ or a line break: ' + repr(message)
-            )
+        if _message_problem(message) is not None:
+            raise ValueError(f"{MESSAGE_PROBLEM}: {message!r}")
         command += f' comment "{message}"'
     return command
 
@@ -233,6 +240,17 @@ class JuniperJunos:
         if revert_in % 60 or not 1 <= revert_in // 60 <= TIMER_MAX_MINUTES:
             return REVERT_IN_PROBLEM
         return None
+
+    def message_problem(self, message: str) -> Optional[str]:
+        """Return why `message` cannot be written inside the quotation marks of a comment.
+
+        Args:
+            message: Comment to store with the commit.
+
+        Returns:
+            The reason when the message contains `"`, a backslash or a line break, else `None`.
+        """
+        return _message_problem(message)
 
     def load(self, candidate: Candidate) -> Steps[None]:
         """Write the candidate file from the shell, then load it into the database.

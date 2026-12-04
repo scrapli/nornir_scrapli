@@ -509,3 +509,7 @@ def test_clean_removes_header_and_blank_lines(ios):
     )
 
     assert ios.clean(config) == "version 17.9\nhostname r1\nend"
+
+
+def test_message_problem_is_none_because_the_rules_refuse_every_message():
+    assert PLATFORMS["cisco_iosxe"].message_problem("CHG-1") is None

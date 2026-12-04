@@ -279,12 +279,21 @@ def test_commit_failure_rolls_back_exits_deletes_and_raises(junos, reply):
     ]
 
 
-@pytest.mark.parametrize("message", ['say "hi"', "back\\slash", "two\nlines"])
-def test_commit_message_that_cannot_be_quoted_is_rejected_before_commit(junos, message):
-    error, sent = drive_until_error(junos.commit(loaded(), message, None, False))
+@pytest.mark.parametrize("message", ['say "hi"', "back\\slash", "two\nlines", "cr\rreturn"])
+def test_message_problem_names_messages_that_cannot_be_quoted(junos, message):
+    assert junos.message_problem(message) == (
+        'a Junos commit comment cannot contain ", \\ or a line break'
+    )
 
-    assert isinstance(error, DeviceRejected)
-    assert [s.input_ for s in sent] == ["rollback 0", EXIT, DELETE]
+
+def test_message_problem_accepts_a_quotable_message(junos):
+    assert junos.message_problem("change NTP, ticket 'CHG-1'") is None
+
+
+def test_commit_with_message_that_cannot_be_quoted_sends_nothing(junos):
+    # The rules refuse such a message first; the platform still never sends it.
+    with pytest.raises(ValueError):
+        drive(junos.commit(loaded(), 'say "hi"', None, False))
 
 
 def test_commit_cleanup_replies_are_ignored(junos):

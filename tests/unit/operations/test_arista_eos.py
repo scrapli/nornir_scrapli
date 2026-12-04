@@ -419,3 +419,7 @@ def test_clean_removes_global_comments_and_blank_lines(eos):
     assert eos.clean(config) == (
         "!\nhostname r1\ninterface Ethernet1\n   ! interface comment\n   description x\n!\nend"
     )
+
+
+def test_message_problem_is_none_because_the_rules_refuse_every_message():
+    assert PLATFORMS["arista_eos"].message_problem("CHG-1") is None

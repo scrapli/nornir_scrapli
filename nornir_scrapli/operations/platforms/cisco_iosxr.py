@@ -74,8 +74,9 @@ What the pages say, and where this module differs from the plan:
   [replace]`). No example combines them. `comment` takes a `line`, which is assumed to take
   the rest of the command, so it is sent last: not verified.
 - `comment`: no page found says which characters the comment may hold. A message with a
-  line break would send a second command, and `?` asks the CLI for help, so these raise
-  before any command is sent.
+  line break would send a second command, and `?` asks the CLI for help, so
+  `message_problem` refuses them, and the rules raise `UnsupportedInput` before any device
+  command.
 - `commit replace` asks to proceed: the pages do not show the question. The pattern
   `proceed\?` and the answer `yes` come from scrapli_cfg: not verified.
 - `show configuration failed` sample output: "% Failed to commit one or more configuration
@@ -122,6 +123,7 @@ REPLACE_ANSWER = "yes"
 # Characters that a commit comment cannot hold: a line break sends a second command and
 # `?` asks the CLI for help.
 UNSENDABLE = ("\n", "\r", "?")
+MESSAGE_PROBLEM = "an IOS-XR commit comment cannot contain a line break or ?"
 CHANGE_MARKS = ("+", "-", "#", "<-")
 ROLLBACK_DONE = "Configuration successfully rolled back"
 # First words of a top-level line that would commit, discard, or leave configuration mode.
@@ -195,20 +197,25 @@ def _read(reply: Reply) -> str:
     return reply.text
 
 
+def _message_problem(message: str) -> Optional[str]:
+    if any(char in message for char in UNSENDABLE):
+        return MESSAGE_PROBLEM
+    return None
+
+
 def _commit_command(replace: bool, message: Optional[str]) -> str:
     """Return the `commit` command.
 
     Raises:
-        DeviceRejected: The message cannot be sent on one command line.
+        ValueError: The message cannot be sent on one command line; the rules refuse such a
+            message before they call `commit`.
     """
     command = "commit"
     if replace:
         command += " replace"
     if message:
-        if any(char in message for char in UNSENDABLE):
-            raise DeviceRejected(
-                "an IOS-XR commit comment cannot contain a line break or ?: " + repr(message)
-            )
+        if _message_problem(message) is not None:
+            raise ValueError(f"{MESSAGE_PROBLEM}: {message!r}")
         command += f" comment {message}"
     return command
 
@@ -231,6 +238,17 @@ class CiscoIosxr:
             The reason.
         """
         return NO_REVERT_IN
+
+    def message_problem(self, message: str) -> Optional[str]:
+        """Return why `message` cannot be sent on the command line of `commit`.
+
+        Args:
+            message: Comment to store with the commit.
+
+        Returns:
+            The reason when the message contains a line break or `?`, else `None`.
+        """
+        return _message_problem(message)
 
     def load(self, candidate: Candidate) -> Steps[None]:
         """Enter configuration mode and send each line of the candidate.

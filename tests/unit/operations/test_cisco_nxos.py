@@ -476,3 +476,7 @@ def test_clean_removes_header_checkpoint_and_blank_lines(nxos):
     )
 
     assert nxos.clean(config) == "version 9.2(4) Bios:version"
+
+
+def test_message_problem_is_none_because_the_rules_refuse_every_message():
+    assert PLATFORMS["cisco_nxos"].message_problem("CHG-1") is None

@@ -216,6 +216,17 @@ class CiscoNxos:
         """
         return NO_REVERT_IN
 
+    def message_problem(self, message: str) -> Optional[str]:
+        """Return `None`: the rules refuse every message, because `supports_message` is `False`.
+
+        Args:
+            message: Comment to store with the commit.
+
+        Returns:
+            `None`.
+        """
+        return None
+
     def load(self, candidate: Candidate) -> Steps[None]:
         """Write the candidate file on bootflash, then leave the Tcl shell.
 

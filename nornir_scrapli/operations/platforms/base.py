@@ -69,6 +69,16 @@ class Platform(Protocol):
         """
         ...
 
+    def message_problem(self, message: str) -> Optional[str]:
+        """Return why `message` cannot be sent as a commit comment, or `None` when it can.
+
+        Only called when `supports_message` is `True`.
+
+        Args:
+            message: Comment to store with the commit.
+        """
+        ...
+
     def load(self, candidate: Candidate) -> Steps[None]:
         """Load the candidate on the device; may set `candidate.session`.
 

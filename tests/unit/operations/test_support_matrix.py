@@ -52,12 +52,21 @@ CASES: List[Case] = [
     ("configure", ConfigureInput(config=CANDIDATE), False, False),
     # Contrast for `save=False`: the default commit saves where there is a startup configuration.
     ("commit_config", CommitConfigInput(), True, False),
+    # Messages that one of the two platforms with commit comments cannot send.
+    ("commit_config", CommitConfigInput(message='say "hi"'), True, False),
+    ("commit_config", CommitConfigInput(message="what?"), True, False),
 ]
 
 # (platform, index in CASES) -> field named by UnsupportedInput. Every other pair succeeds,
 # except the pairs in EXPECTED_NO_PENDING_COMMIT.
 EXPECTED_UNSUPPORTED = {
-    **{(p, 1): "message" for p in ("arista_eos", "cisco_iosxe", "cisco_nxos")},
+    **{
+        (p, index): "message"
+        for p in ("arista_eos", "cisco_iosxe", "cisco_nxos")
+        for index in (1, 17, 18)
+    },
+    ("juniper_junos", 17): "message",
+    ("cisco_iosxr", 18): "message",
     ("cisco_nxos", 2): "revert_in",
     ("cisco_iosxr", 2): "revert_in",
     **{(p, 3): "revert_in" for p in ("cisco_iosxe", "cisco_nxos", "juniper_junos", "cisco_iosxr")},
@@ -291,6 +300,14 @@ def _check_message(name: str, output: Any, sent: List[str]) -> None:
     assert any("CHG-1" in command for command in sent)
 
 
+def _check_message_text(index: int, text: str) -> Check:
+    def check(name: str, output: Any, sent: List[str]) -> None:
+        _check_commit(name, index, output, sent)
+        assert any(text in command for command in sent)
+
+    return check
+
+
 def _check_read(source: str, command: Mapping[str, str]) -> Check:
     def check(name: str, output: Any, sent: List[str]) -> None:
         assert _sent(sent, command[name])
@@ -358,6 +375,8 @@ EFFECTS: Mapping[int, Check] = {
     14: _check_status,
     15: _check_configure,
     16: _commit_check(16),
+    17: _check_message_text(17, 'say "hi"'),
+    18: _check_message_text(18, "what?"),
 }
 
 

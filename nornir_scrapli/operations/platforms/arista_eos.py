@@ -179,6 +179,17 @@ class AristaEos:
             return "EOS commit timers are set as hh:mm:ss, below 24 hours"
         return None
 
+    def message_problem(self, message: str) -> Optional[str]:
+        """Return `None`: the rules refuse every message, because `supports_message` is `False`.
+
+        Args:
+            message: Comment to store with the commit.
+
+        Returns:
+            `None`.
+        """
+        return None
+
     def load(self, candidate: Candidate) -> Steps[None]:
         """Open a new configuration session and send the candidate lines in it.
 

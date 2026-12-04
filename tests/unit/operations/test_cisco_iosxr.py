@@ -295,11 +295,20 @@ def test_commit_failure_with_blank_failed_output_keeps_commit_text(xr):
 
 
 @pytest.mark.parametrize("message", ["two\nlines", "carriage\rreturn", "what?"])
-def test_commit_message_the_cli_cannot_take_is_rejected_before_commit(xr, message):
-    error, sent = drive_until_error(xr.commit(loaded(), message, None, False))
+def test_message_problem_names_messages_the_cli_cannot_take(xr, message):
+    assert xr.message_problem(message) == (
+        "an IOS-XR commit comment cannot contain a line break or ?"
+    )
 
-    assert isinstance(error, DeviceRejected)
-    assert commands(sent) == [("abort", CONF)]
+
+def test_message_problem_accepts_a_one_line_message(xr):
+    assert xr.message_problem('change "NTP" for CHG-1') is None
+
+
+def test_commit_with_message_the_cli_cannot_take_sends_nothing(xr):
+    # The rules refuse such a message first; the platform still never sends it.
+    with pytest.raises(ValueError):
+        drive(xr.commit(loaded(), "what?", None, False))
 
 
 def test_commit_transport_error_aborts_and_reraises(xr):
