@@ -18,6 +18,7 @@ ROLLBACK = "flash:nornir_scrapli_rollback.cfg"
 PRIV = "privileged_exec"
 TCL = "tclsh"
 OPEN = f'set f [open "{CAND}" w]'
+DELETE_ROLLBACK = f"delete /force {ROLLBACK}"
 COPY_ROLLBACK = f"copy running-config {ROLLBACK}"
 COPY_MERGE = f"copy {CAND} running-config"
 REPLACE = f"configure replace {CAND} force"
@@ -234,6 +235,7 @@ def test_commit_replace_saves_rollback_replaces_deletes_and_saves(ios):
     _, sent = drive(ios.commit(loaded(replace=True), None, None, True))
 
     assert commands(sent) == [
+        (DELETE_ROLLBACK, PRIV),
         (COPY_ROLLBACK, PRIV),
         (REPLACE, PRIV),
         (DELETE, PRIV),
@@ -245,6 +247,7 @@ def test_commit_replace_with_revert_in_sets_revert_timer(ios):
     _, sent = drive(ios.commit(loaded(replace=True), None, 120, False))
 
     assert commands(sent) == [
+        (DELETE_ROLLBACK, PRIV),
         (COPY_ROLLBACK, PRIV),
         (f"{REPLACE} revert timer 2", PRIV),
         (DELETE, PRIV),
@@ -254,13 +257,19 @@ def test_commit_replace_with_revert_in_sets_revert_timer(ios):
 def test_commit_merge_copies_candidate_to_running(ios):
     _, sent = drive(ios.commit(loaded(), None, None, False))
 
-    assert commands(sent) == [(COPY_ROLLBACK, PRIV), (COPY_MERGE, PRIV), (DELETE, PRIV)]
+    assert commands(sent) == [
+        (DELETE_ROLLBACK, PRIV),
+        (COPY_ROLLBACK, PRIV),
+        (COPY_MERGE, PRIV),
+        (DELETE, PRIV),
+    ]
 
 
 def test_merge_revert_in_uses_terminal_revert_timer(ios):
     _, sent = drive(ios.commit(loaded(), None, 300, False))
 
     assert commands(sent) == [
+        (DELETE_ROLLBACK, PRIV),
         (COPY_ROLLBACK, PRIV),
         ("configure terminal revert timer 5", PRIV),
         ("end", ""),
@@ -278,6 +287,7 @@ def test_merge_revert_timer_failure_deletes_candidate_and_raises(ios):
     assert isinstance(error, DeviceRejected)
     assert error.device_output == message
     assert [s.input_ for s in sent] == [
+        DELETE_ROLLBACK,
         COPY_ROLLBACK,
         "configure terminal revert timer 5",
         "end",
@@ -291,7 +301,7 @@ def test_commit_rollback_copy_failure_deletes_candidate_and_raises(ios):
     error, sent = drive_until_error(ios.commit(loaded(), None, None, True), replies)
 
     assert isinstance(error, DeviceRejected)
-    assert [s.input_ for s in sent] == [COPY_ROLLBACK, DELETE]
+    assert [s.input_ for s in sent] == [DELETE_ROLLBACK, COPY_ROLLBACK, DELETE]
 
 
 @pytest.mark.parametrize(
@@ -313,11 +323,21 @@ def test_commit_failure_restores_rollback_file_deletes_candidate_and_raises(
     assert isinstance(error, DeviceRejected)
     assert error.device_output == reply.text
     assert commands(sent) == [
+        (DELETE_ROLLBACK, PRIV),
         (COPY_ROLLBACK, PRIV),
         (command, PRIV),
         (f"configure replace {ROLLBACK} force", PRIV),
         (DELETE, PRIV),
     ]
+
+
+def test_commit_rollback_file_delete_reply_is_ignored(ios):
+    # A first commit finds no rollback file, so the delete fails and the commit goes on.
+    replies = {DELETE_ROLLBACK: "%Error deleting flash:x (No such file or directory)"}
+
+    _, sent = drive(ios.commit(loaded(), None, None, False), replies)
+
+    assert [s.input_ for s in sent] == [DELETE_ROLLBACK, COPY_ROLLBACK, COPY_MERGE, DELETE]
 
 
 def test_commit_cleanup_replies_are_ignored(ios):

@@ -245,6 +245,7 @@ DIALOGUES["cisco_iosxe"] = Dialogue(
         "close $f": "",
         f"show archive config incremental-diffs {IOS_CANDIDATE} ignorecase": IOS_DIFF,
         f"delete /force {IOS_CANDIDATE}": "",
+        f"delete /force {IOS_ROLLBACK}": "",
         f"copy running-config {IOS_ROLLBACK}": ios_copy("nornir_scrapli_rollback.cfg"),
         f"copy {IOS_CANDIDATE} running-config": ios_copy("running-config"),
         "copy running-config startup-config": ios_copy("startup-config"),
@@ -266,12 +267,14 @@ DIALOGUES["cisco_iosxe"] = Dialogue(
     discard=[f"delete /force {IOS_CANDIDATE}"],
     status=[IOS_STATUS],
     commit=[
+        f"delete /force {IOS_ROLLBACK}",
         f"copy running-config {IOS_ROLLBACK}",
         f"copy {IOS_CANDIDATE} running-config",
         f"delete /force {IOS_CANDIDATE}",
         "copy running-config startup-config",
     ],
     commit_revert_in=[
+        f"delete /force {IOS_ROLLBACK}",
         f"copy running-config {IOS_ROLLBACK}",
         "configure terminal revert timer 2",
         "end",

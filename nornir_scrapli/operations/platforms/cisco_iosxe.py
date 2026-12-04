@@ -11,6 +11,12 @@ IOS-XE prints many errors with a leading `%` that are not in the scrapli failure
 indicators (for example `%Error opening ...`). Where the result of a command matters, such
 text is treated as a failure.
 
+The `copy` commands expect the default `file prompt alert`, where IOS-XE asks one
+`Destination filename [...]?` question, answered with an empty line. `file prompt quiet`
+(no question) and `file prompt noisy` (more questions) are not supported. Because a copy to
+an existing file also asks `Do you want to over write? [confirm]`, `commit_config` deletes
+the rollback file (`delete /force`, reply ignored) before it copies running to it.
+
 Vendor documentation of each command. No Cisco page that describes these commands for
 IOS-XE could be found on 2026-12-04: the configuration replace page found by search
 (cisco.com/en/US/docs/ios-xml/ios/config-mgmt/configuration/12-2sx/cm-config-rollback.html)
@@ -219,7 +225,7 @@ class CiscoIosxe:
         revert_in: Optional[int],
         save: bool,
     ) -> Steps[None]:
-        """Copy running to the rollback file, then apply the candidate file.
+        """Replace the rollback file with a copy of running, then apply the candidate file.
 
         When the replace or the merge fails, running is replaced with the rollback file,
         ignoring the reply. The candidate file is deleted in every case, ignoring the
@@ -237,6 +243,8 @@ class CiscoIosxe:
         minutes = None if revert_in is None else revert_in // 60
         applying = False
         try:
+            # The copy would ask to overwrite an existing file, which `Send` cannot answer.
+            yield Send(f"delete /force {ROLLBACK_FILE}", PRIVILEGED_EXEC)
             _status((yield _copy("running-config", ROLLBACK_FILE)))
             if candidate.replace:
                 command = f"configure replace {CANDIDATE_FILE} force"
