@@ -18,7 +18,7 @@ from nornir_operations.config import (
     LoadConfigInput,
     RollbackConfig,
 )
-from nornir_operations.exceptions import LoadConfigError
+from nornir_operations.exceptions import LoadConfigError, UnsupportedInput
 
 from functional.config_script import ScriptedResponse, script, sent
 from functional.constants import expected_default_prompt
@@ -291,7 +291,79 @@ DIALOGUES["cisco_iosxe"] = Dialogue(
     revert_in=120,
 )
 
+NXOS_CANDIDATE = "bootflash:nornir_scrapli_candidate.cfg"
+NXOS_ROLLBACK = "bootflash:nornir_scrapli_rollback.cfg"
+NXOS_DIFF = "hostname nornir-functional\nntp server 192.0.2.1"
+# The NX-OS responses below follow the scrapli_cfg integration sessions recorded on NX-OS
+# 9.2(4) (`Exiting Tcl`, `Copy complete.`) and NAPALM `nxos_ssh.py` (`Rollback completed
+# successfully`); Cisco documents the commands but not these texts (see the docstring of
+# `nornir_scrapli/operations/platforms/cisco_nxos.py`).
+NXOS_RUNNING = "!Command: show running-config\n\nversion 9.3(8)\nhostname r1\n"
+NXOS_DONT_ASK = "terminal dont-ask"
+NXOS_SAVE = "copy running-config startup-config"
+
+DIALOGUES["cisco_nxos"] = Dialogue(
+    responses={
+        'set f [open "/bootflash/nornir_scrapli_candidate.cfg" w]': "file3",
+        **{f'puts $f "{line}"': "" for line in CONFIG_LINES_SENT},
+        "close $f": "",
+        "tclquit": ScriptedResponse("Exiting Tcl", new_prompt="{base_prompt}#"),
+        "show running-config": NXOS_RUNNING,
+        NXOS_DONT_ASK: "",
+        f"delete {NXOS_CANDIDATE} no-prompt": "",
+        f"delete {NXOS_ROLLBACK} no-prompt": "",
+        f"checkpoint file {NXOS_ROLLBACK}": ".Done",
+        f"copy {NXOS_CANDIDATE} running-config": "Copy complete.",
+        NXOS_SAVE: "[########################################] 100%\nCopy complete.",
+        f"dir {NXOS_ROLLBACK}": (
+            "      15568    Dec 04 10:00:00 2026  nornir_scrapli_rollback.cfg\n\n"
+            "Usage for bootflash://sup-local"
+        ),
+        f"rollback running-config file {NXOS_ROLLBACK}": "Rollback completed successfully.",
+    },
+    pending={},
+    load=[
+        "tclsh",
+        'set f [open "/bootflash/nornir_scrapli_candidate.cfg" w]',
+        *[f'puts $f "{line}"' for line in CONFIG_LINES_SENT],
+        "close $f",
+        "tclquit",
+    ],
+    diff=["show running-config"],
+    discard=[NXOS_DONT_ASK, f"delete {NXOS_CANDIDATE} no-prompt"],
+    # NX-OS has no commit that waits for confirmation, so no command reads it.
+    status=[],
+    commit=[
+        NXOS_DONT_ASK,
+        f"delete {NXOS_ROLLBACK} no-prompt",
+        f"checkpoint file {NXOS_ROLLBACK}",
+        f"copy {NXOS_CANDIDATE} running-config",
+        f"delete {NXOS_CANDIDATE} no-prompt",
+        NXOS_SAVE,
+    ],
+    commit_revert_in=[],
+    confirm=[],
+    rollback=[
+        NXOS_DONT_ASK,
+        f"dir {NXOS_ROLLBACK}",
+        f"rollback running-config file {NXOS_ROLLBACK}",
+        NXOS_DONT_ASK,
+        NXOS_SAVE,
+    ],
+    diff_output=NXOS_DIFF,
+)
+
 JOURNEY_PLATFORMS = list(DIALOGUES)
+# Platforms with a commit that waits for confirmation.
+P3_PLATFORMS = [
+    pytest.param(
+        platform,
+        marks=pytest.mark.skip(reason="NX-OS has no commit that waits for confirmation"),
+    )
+    if platform == "cisco_nxos"
+    else platform
+    for platform in JOURNEY_PLATFORMS
+]
 
 
 @pytest.fixture
@@ -356,7 +428,7 @@ def test_p2_load_diff_commit_separate_runs(journey):
     assert sent(journey.host) == [*d.load, *d.diff, *d.status, *d.commit]
 
 
-@pytest.mark.parametrize("platform", JOURNEY_PLATFORMS)
+@pytest.mark.parametrize("platform", P3_PLATFORMS)
 def test_p3_commit_with_revert_in_then_confirm(journey):
     d = journey.dialogue
     script(journey.host, d.pending)
@@ -374,6 +446,23 @@ def test_p3_commit_with_revert_in_then_confirm(journey):
         *d.status, *d.confirm,
         *d.status,
     ]  # fmt: skip
+
+
+@pytest.mark.parametrize("platform", ["cisco_nxos"])
+def test_p3_revert_in_unsupported(journey):
+    # NX-OS raises UnsupportedInput for revert_in before any device command; the candidate
+    # stays loaded.
+    d = journey.dialogue
+    run(journey, LoadConfig, LoadConfigInput(config=CONFIG))
+    result = journey.nr.run_operation(
+        CommitConfig, CommitConfigInput(revert_in=60), connection="scrapli"
+    ).result()[journey.host][0]
+    journey.nr.data.reset_failed_hosts()
+    discard = run(journey, DiscardConfig)
+
+    assert isinstance(result.exception, UnsupportedInput)
+    assert discard.result.discarded is True
+    assert sent(journey.host) == [*d.load, *d.discard]
 
 
 @pytest.mark.parametrize("platform", JOURNEY_PLATFORMS)
