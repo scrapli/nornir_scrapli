@@ -20,7 +20,7 @@ from nornir_operations.config import (
 )
 from nornir_operations.exceptions import LoadConfigError
 
-from functional.config_script import script, sent
+from functional.config_script import ScriptedResponse, script, sent
 from functional.constants import expected_default_prompt
 from nornir.core.operations import OperationRegistry
 from nornir_scrapli.operations import tasks
@@ -126,16 +126,18 @@ class Dialogue:
         responses: Responses for every journey; `no_pending` is answered by default.
         pending: Responses of the status command for a commit that waits: first none, then
             the waiting commit.
-        load: Commands of a merge `load_config`.
+        load: Commands of a merge `load_config`, including the command that scrapli sends
+            before the next command to leave the mode that the load ends in.
         diff: Commands of `diff_config` for a merge.
         discard: Commands of `discard_config`.
         status: Commands that read whether a commit waits for confirmation.
         commit: Commands of `commit_config` with the default input, after `status`.
-        commit_revert_in: Commands of `commit_config(revert_in=90, save=True)`, after
-            `status`.
+        commit_revert_in: Commands of `commit_config(revert_in=revert_in, save=True)`,
+            after `status`.
         confirm: Commands of `confirm_commit` after `status`, saving to startup.
         rollback: Commands of `rollback_config` without a pending commit, after `status`.
         diff_output: Device diff that the scripted `diff` returns.
+        revert_in: `revert_in` of the journey that commits with a revert timer.
     """
 
     responses: dict
@@ -149,6 +151,7 @@ class Dialogue:
     confirm: list
     rollback: list
     diff_output: str
+    revert_in: int = 90
 
 
 EOS_SESSION = "nornir_scrapli_test"
@@ -205,6 +208,85 @@ DIALOGUES = {
         diff_output=EOS_DIFF,
     ),
 }
+
+IOS_CANDIDATE = "flash:nornir_scrapli_candidate.cfg"
+IOS_ROLLBACK = "flash:nornir_scrapli_rollback.cfg"
+IOS_STATUS = "show archive config rollback timer"
+IOS_DIFF = "!List of Commands:\nhostname nornir-functional\nntp server 192.0.2.1\nend"
+# The IOS-XE responses below follow NAPALM `ios.py` and scrapli_cfg; Cisco's documentation
+# of these commands could not be read (see the docstring of
+# `nornir_scrapli/operations/platforms/cisco_iosxe.py`).
+IOS_NO_PENDING = "No Rollback Confirmed Change pending"
+IOS_PENDING = (
+    "Time configured(or reset)  : 10:00:00 UTC Fri Dec 4 2026\n"
+    "Timer type: Revert\nTimer value: 2 min\nUser: admin"
+)
+IOS_LOAD = [
+    "tclsh",
+    f'set f [open "{IOS_CANDIDATE}" w]',
+    *[f'puts $f "{line}"' for line in CONFIG_LINES_SENT],
+    "close $f",
+    "tclquit",
+]
+
+
+def ios_copy(destination):
+    """Answer an IOS-XE `copy` that asks for the destination file name."""
+    return ScriptedResponse(
+        "1234 bytes copied in 0.123 secs (10032 bytes/sec)",
+        question=f"Destination filename [{destination}]? ",
+    )
+
+
+DIALOGUES["cisco_iosxe"] = Dialogue(
+    responses={
+        f'set f [open "{IOS_CANDIDATE}" w]': "file3",
+        **{f'puts $f "{line}"': "" for line in CONFIG_LINES_SENT},
+        "close $f": "",
+        f"show archive config incremental-diffs {IOS_CANDIDATE} ignorecase": IOS_DIFF,
+        f"delete /force {IOS_CANDIDATE}": "",
+        f"copy running-config {IOS_ROLLBACK}": ios_copy("nornir_scrapli_rollback.cfg"),
+        f"copy {IOS_CANDIDATE} running-config": ios_copy("running-config"),
+        "copy running-config startup-config": ios_copy("startup-config"),
+        # Enters configuration mode with a revert timer; the static `end` entry leaves it.
+        "configure terminal revert timer 2": ScriptedResponse(
+            "", new_prompt="{base_prompt}(config)#"
+        ),
+        "configure confirm": "",
+        IOS_STATUS: IOS_NO_PENDING,
+        f"dir {IOS_ROLLBACK}": (
+            f"Directory of {IOS_ROLLBACK}\n\n"
+            "   33  -rw-        5592  Dec 4 2026 10:00:00 +00:00  nornir_scrapli_rollback.cfg"
+        ),
+        f"configure replace {IOS_ROLLBACK} force": "Total number of passes: 1\nRollback Done",
+    },
+    pending={IOS_STATUS: [IOS_NO_PENDING, IOS_PENDING, IOS_NO_PENDING]},
+    load=IOS_LOAD,
+    diff=[f"show archive config incremental-diffs {IOS_CANDIDATE} ignorecase"],
+    discard=[f"delete /force {IOS_CANDIDATE}"],
+    status=[IOS_STATUS],
+    commit=[
+        f"copy running-config {IOS_ROLLBACK}",
+        f"copy {IOS_CANDIDATE} running-config",
+        f"delete /force {IOS_CANDIDATE}",
+        "copy running-config startup-config",
+    ],
+    commit_revert_in=[
+        f"copy running-config {IOS_ROLLBACK}",
+        "configure terminal revert timer 2",
+        "end",
+        f"copy {IOS_CANDIDATE} running-config",
+        f"delete /force {IOS_CANDIDATE}",
+    ],
+    confirm=["configure confirm", "copy running-config startup-config"],
+    rollback=[
+        f"dir {IOS_ROLLBACK}",
+        f"configure replace {IOS_ROLLBACK} force",
+        "copy running-config startup-config",
+    ],
+    diff_output=IOS_DIFF,
+    revert_in=120,
+)
 
 JOURNEY_PLATFORMS = list(DIALOGUES)
 
@@ -276,7 +358,7 @@ def test_p3_commit_with_revert_in_then_confirm(journey):
     d = journey.dialogue
     script(journey.host, d.pending)
     run(journey, LoadConfig, LoadConfigInput(config=CONFIG))
-    commit = run(journey, CommitConfig, CommitConfigInput(revert_in=90))
+    commit = run(journey, CommitConfig, CommitConfigInput(revert_in=d.revert_in))
     confirm = run(journey, ConfirmCommit)
     status = run(journey, GetCommitStatus)
 
@@ -302,7 +384,7 @@ def test_rollback_without_pending_commit(journey):
 
 @pytest.mark.parametrize("platform", JOURNEY_PLATFORMS)
 def test_discard_removes_candidate(journey):
-    # SC-003: the candidate session is removed from the device.
+    # SC-003: the candidate session or file is removed from the device.
     d = journey.dialogue
     run(journey, LoadConfig, LoadConfigInput(config=CONFIG))
     discard = run(journey, DiscardConfig)

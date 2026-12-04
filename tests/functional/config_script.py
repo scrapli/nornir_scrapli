@@ -20,6 +20,11 @@ handling: the static entries of `commands_for` (mode changes, startup commands) 
 anything else, the platform's rejection text. Scripted commands take priority over static
 entries and ignore the entry's `prompt` condition.
 
+A `ScriptedResponse` with a `question` (for example the `Destination filename [x]?` of an
+IOS-XE `copy`) shows the question as the prompt and writes nothing. The next line, an empty
+line included, is the answer: it is not recorded, the output is written and the prompt
+returns to `new_prompt` or to the prompt shown before the question.
+
 The log holds every command the host received, including the startup commands that scrapli
 sends when it opens the connection. The `config_nornir` fixture opens the connection and
 then calls `reset`, so tests see only the commands they cause.
@@ -35,10 +40,14 @@ from fakenos.plugins.shell.cmd_shell import CMDShell
 
 @dataclass(frozen=True)
 class ScriptedResponse:
-    """Output for a command, and the prompt to show afterwards when it changes."""
+    """Output for a command, and the prompt to show afterwards when it changes.
+
+    With `question`, the question is shown first and the output follows the answer.
+    """
 
     output: str
     new_prompt: str | None = None
+    question: str | None = None
 
 
 _lock = threading.Lock()
@@ -75,7 +84,25 @@ def reset() -> None:
 class ScriptedShell(CMDShell):
     """FakeNOS shell that records each command and answers scripted ones."""
 
+    _answer: tuple[str, str] | None = None
+
+    def _take_answer(self) -> bool:
+        """Answer the question shown, if one is; return whether one was shown."""
+        if self._answer is None:
+            return False
+        output, prompt = self._answer
+        self._answer = None
+        self.prompt = prompt
+        self.writeline(output)
+        return True
+
+    def emptyline(self) -> bool:
+        self._take_answer()
+        return False
+
     def default(self, line: str) -> bool:
+        if self._take_answer():
+            return False
         with _lock:
             _sent[self.base_prompt].append(line)
             response = _scripts.get(self.base_prompt, {}).get(line)
@@ -85,6 +112,15 @@ class ScriptedShell(CMDShell):
             return super().default(line)
         if isinstance(response, ScriptedResponse):
             output, new_prompt = response.output, response.new_prompt
+            if response.question is not None:
+                after = (
+                    self.prompt
+                    if new_prompt is None
+                    else new_prompt.format(base_prompt=self.base_prompt)
+                )
+                self._answer = (output.replace("{base_prompt}", self.base_prompt), after)
+                self.prompt = response.question.format(base_prompt=self.base_prompt)
+                return False
         else:
             output, new_prompt = response, None
         if new_prompt is not None:
