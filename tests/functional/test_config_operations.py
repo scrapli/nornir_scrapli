@@ -3,6 +3,7 @@
 import json
 from dataclasses import dataclass
 from types import SimpleNamespace
+from typing import Optional
 
 import pytest
 from nornir_operations.config import (
@@ -138,6 +139,9 @@ class Dialogue:
         rollback: Commands of `rollback_config` without a pending commit, after `status`.
         diff_output: Device diff that the scripted `diff` returns.
         revert_in: `revert_in` of the journey that commits with a revert timer.
+        status_loaded: Commands that read whether a commit waits while a candidate is
+            loaded, when they differ from `status`.
+        saves: Whether a commit and a confirmation report `saved=True` by default.
     """
 
     responses: dict
@@ -152,6 +156,13 @@ class Dialogue:
     rollback: list
     diff_output: str
     revert_in: int = 90
+    status_loaded: Optional[list] = None
+    saves: bool = True
+
+    @property
+    def loaded_status(self) -> list:
+        """Commands that read whether a commit waits while a candidate is loaded."""
+        return self.status if self.status_loaded is None else self.status_loaded
 
 
 EOS_SESSION = "nornir_scrapli_test"
@@ -353,6 +364,69 @@ DIALOGUES["cisco_nxos"] = Dialogue(
     diff_output=NXOS_DIFF,
 )
 
+JUNOS_CANDIDATE = "/var/tmp/nornir_scrapli_candidate.cfg"
+JUNOS_STATUS = "show system commit"
+JUNOS_DIFF = (
+    "[edit system]\n+  host-name nornir-functional;\n[edit system ntp]\n+   server 192.0.2.1;"
+)
+# `show system commit` entries, as NAPALM `junos.py` reads the latest commit; Juniper's page
+# of the command has no sample output (see the docstring of
+# `nornir_scrapli/operations/platforms/juniper_junos.py`).
+JUNOS_NO_PENDING = (
+    "0   2026-12-04 10:00:00 UTC by functional via cli\n"
+    "1   2026-12-03 09:00:00 UTC by functional via cli"
+)
+JUNOS_PENDING = (
+    "0   2026-12-04 10:02:00 UTC by functional via cli commit confirmed, rollback in 2mins\n"
+    "1   2026-12-04 10:00:00 UTC by functional via cli"
+)
+# `commit complete` is the success text of the Junos commit page (see the docstring of
+# `juniper_junos.py`); `load complete` and the `commit confirmed` notice are not verified.
+JUNOS_EXIT = "exit configuration-mode"
+JUNOS_DELETE = f"file delete {JUNOS_CANDIDATE}"
+
+DIALOGUES["juniper_junos"] = Dialogue(
+    responses={
+        f"rm -f {JUNOS_CANDIDATE}": "",
+        **{f"echo '{line}' >> {JUNOS_CANDIDATE}": "" for line in CONFIG_LINES_SENT},
+        f"load merge {JUNOS_CANDIDATE}": "load complete",
+        "show | compare": JUNOS_DIFF,
+        "rollback 0": "load complete",
+        "rollback 1": "load complete",
+        "commit": "commit complete",
+        "commit confirmed 2": (
+            "commit confirmed will be automatically rolled back in 2 minutes unless confirmed\n"
+            "commit complete"
+        ),
+        JUNOS_STATUS: JUNOS_NO_PENDING,
+        f"run {JUNOS_STATUS}": JUNOS_NO_PENDING,
+        JUNOS_DELETE: "",
+    },
+    pending={JUNOS_STATUS: [JUNOS_PENDING, JUNOS_NO_PENDING]},
+    # Configuration mode is entered after the shell is left with `exit`.
+    load=[
+        "start shell",
+        f"rm -f {JUNOS_CANDIDATE}",
+        *[f"echo '{line}' >> {JUNOS_CANDIDATE}" for line in CONFIG_LINES_SENT],
+        "exit",
+        "configure",
+        f"load merge {JUNOS_CANDIDATE}",
+    ],
+    diff=["show | compare"],
+    discard=["rollback 0", JUNOS_EXIT, JUNOS_DELETE],
+    status=[JUNOS_STATUS],
+    # While a candidate is loaded, the status is read without leaving configuration mode.
+    status_loaded=[f"run {JUNOS_STATUS}"],
+    commit=["commit", JUNOS_EXIT, JUNOS_DELETE],
+    commit_revert_in=["commit confirmed 2", JUNOS_EXIT, JUNOS_DELETE],
+    confirm=["configure", "commit", JUNOS_EXIT],
+    rollback=["configure", "rollback 1", "commit", JUNOS_EXIT],
+    diff_output=JUNOS_DIFF,
+    revert_in=120,
+    # A Junos commit persists; there is no startup configuration to save.
+    saves=False,
+)
+
 JOURNEY_PLATFORMS = list(DIALOGUES)
 # Platforms with a commit that waits for confirmation.
 P3_PLATFORMS = [
@@ -408,10 +482,10 @@ def test_p1_configure_dry_run_then_commit(journey, monkeypatch):
     assert dry.changed is True
     assert dry.diff == d.diff_output
     assert real.result.committed is True
-    assert real.result.saved is True
+    assert real.result.saved is d.saves
     assert sent(journey.host) == [
         *d.load, *d.diff, *d.discard,
-        *d.load, *d.diff, *d.status, *d.commit,
+        *d.load, *d.diff, *d.loaded_status, *d.commit,
     ]  # fmt: skip
 
 
@@ -424,8 +498,8 @@ def test_p2_load_diff_commit_separate_runs(journey):
 
     assert diff.result.device_diff == d.diff_output
     assert diff.result.changed is True
-    assert commit.result.saved is True
-    assert sent(journey.host) == [*d.load, *d.diff, *d.status, *d.commit]
+    assert commit.result.saved is d.saves
+    assert sent(journey.host) == [*d.load, *d.diff, *d.loaded_status, *d.commit]
 
 
 @pytest.mark.parametrize("platform", P3_PLATFORMS)
@@ -439,10 +513,10 @@ def test_p3_commit_with_revert_in_then_confirm(journey):
 
     assert commit.result.pending_confirmation is True
     assert commit.result.saved is False
-    assert confirm.result.saved is True
+    assert confirm.result.saved is d.saves
     assert status.result.pending_confirmation is False
     assert sent(journey.host) == [
-        *d.load, *d.status, *d.commit_revert_in,
+        *d.load, *d.loaded_status, *d.commit_revert_in,
         *d.status, *d.confirm,
         *d.status,
     ]  # fmt: skip
