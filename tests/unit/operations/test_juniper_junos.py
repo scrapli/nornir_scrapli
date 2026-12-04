@@ -13,6 +13,7 @@ SHELL = "shell"
 CONF = "configuration"
 EXEC = "exec"
 EXIT = "exit configuration-mode"
+PRINTF = "printf '%s\\n'"
 DELETE = f"file delete {CAND}"
 LOADED = "load complete"
 COMMITTED = "commit complete"
@@ -57,9 +58,9 @@ def test_load_replace_writes_file_in_shell_and_loads_override(junos):
 
     assert commands(sent) == [
         (f"rm -f {CAND}", SHELL),
-        (f"echo 'system {{' >> {CAND}", SHELL),
-        (f"echo '    host-name r2;' >> {CAND}", SHELL),
-        (f"echo '}}' >> {CAND}", SHELL),
+        (f"{PRINTF} 'system {{' >> {CAND}", SHELL),
+        (f"{PRINTF} '    host-name r2;' >> {CAND}", SHELL),
+        (f"{PRINTF} '}}' >> {CAND}", SHELL),
         (f"load override {CAND}", CONF),
     ]
 
@@ -90,12 +91,30 @@ def test_replace_of_set_style_config_uses_load_override(junos):
 def test_shell_line_quoting(junos):
     # Review Focus 1: a single quote ends the quoted word, `\'` adds a literal quote and a
     # new quoted word starts, so the line reaches the file unchanged. Inside single quotes,
-    # `$`, `"`, `\`, braces and brackets are not special.
-    line = """description "it's $HOME [x] {y} \\z";"""
+    # `$`, `"`, `\`, braces and brackets are not special, and `printf '%s\n'` does not
+    # interpret `\n` or `\c` in its argument.
+    line = """description "it's $HOME [x] {y} \\z \\n \\c";"""
 
     _, sent = drive(junos.load(loaded(config=line)), {f"load merge {CAND}": LOADED})
 
-    assert sent[1].input_ == ("""echo 'description "it'\\''s $HOME [x] {y} \\z";' >> """ + CAND)
+    assert sent[1].input_ == (
+        """printf '%s\\n' 'description "it'\\''s $HOME [x] {y} \\z \\n \\c";' >> """ + CAND
+    )
+
+
+def test_shell_output_while_writing_a_line_raises_before_load(junos):
+    # csh history expansion of `!` prints `Event not found.` and writes nothing.
+    config = "set system host-name r2\nset interfaces ge-0/0/0 description hi!yo\n"
+    write = f"{PRINTF} 'set interfaces ge-0/0/0 description hi!yo' >> {CAND}"
+
+    error, sent = drive_until_error(
+        junos.load(loaded(config=config)), {write: "yo: Event not found."}
+    )
+
+    assert isinstance(error, DeviceRejected)
+    assert error.device_output == "yo: Event not found."
+    assert sent[-1].input_ == write
+    assert not any(s.input_.startswith("load ") for s in sent)
 
 
 @pytest.mark.parametrize(
@@ -144,7 +163,7 @@ def test_load_cleanup_replies_are_ignored(junos):
 def test_load_transport_error_rolls_back_and_reraises(junos):
     steps = junos.load(loaded())
     next(steps)  # rm -f
-    steps.send(Reply("", False))  # echo
+    steps.send(Reply("", False))  # printf
     steps.send(Reply("", False))  # load set
 
     rollback = steps.throw(TimeoutError("timed out"))
@@ -202,11 +221,18 @@ def test_discard_rollback_failure_raises_in_configuration_mode(junos):
     assert [s.input_ for s in sent] == ["rollback 0"]
 
 
-def test_discard_delete_failure_raises(junos):
-    replies = {"rollback 0": LOADED, DELETE: "error: could not delete /var/tmp/x"}
+def test_discard_ignores_exit_and_delete_replies_after_rollback(junos):
+    # The database no longer holds the candidate, so the discard must succeed and let the
+    # rules clear the candidate from the connection.
+    replies = {
+        "rollback 0": LOADED,
+        EXIT: Reply("error: something", True),
+        DELETE: "error: could not delete /var/tmp/x",
+    }
 
-    with pytest.raises(DeviceRejected):
-        drive(junos.discard(loaded()), replies)
+    _, sent = drive(junos.discard(loaded()), replies)
+
+    assert [s.input_ for s in sent] == ["rollback 0", EXIT, DELETE]
 
 
 # commit

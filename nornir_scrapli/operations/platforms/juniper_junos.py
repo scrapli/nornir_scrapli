@@ -2,8 +2,8 @@ r"""Configuration Operations on Juniper Junos (`juniper_junos`).
 
 The candidate is the file `/var/tmp/nornir_scrapli_candidate.cfg`, written from the shell of
 the login user (scrapli mode `shell`, entered with `start shell`; no root password is
-needed). Each line is written with `echo '<line>' >> <file>`, where a single quote in the
-line is written as `'\''`. `load` then loads the file into the shared configuration
+needed). Each line is written with `printf '%s\n' '<line>' >> <file>`, where a single quote
+in the line is written as `'\''`. `load` then loads the file into the shared configuration
 database (scrapli mode `configuration`, entered with `configure`): `load override` for a
 replace, `load set` when every line that is not blank starts with `set ` or `delete `, and
 `load merge` otherwise. `commit_config` commits the database, `discard_config` runs
@@ -39,9 +39,12 @@ API. Output with no entry raises, so that a commit or a rollback never runs whil
 may wait for confirmation.
 
 Shell quoting: inside single quotes, `$`, `"`, `\`, braces and brackets are written
-unchanged, by `sh` and by `csh`. Junos starts `csh` or `sh` (`start shell` page below). In
-`csh`, a `!` is a history substitution even inside single quotes, so a line that contains
-`!` followed by a word may not reach the file unchanged (not verified on a device).
+unchanged, by `sh` and by `csh`. `printf '%s\n'` writes its argument as it is, so `\n` or
+`\c` in a line is not interpreted, as some `echo` commands do. Junos starts `csh` or `sh`
+(`start shell` page below). In `csh`, a `!` is a history substitution even inside single
+quotes, so a line that contains `!` followed by a word may not reach the file unchanged (not
+verified on a device). The shell commands print nothing on success, so any output, such as
+the `csh` message `Event not found.`, makes `load` raise before the `load` command.
 
 Vendor documentation of each command, checked on 2026-12-04. juniper.net pages redirect to
 networkingdocs.hpe.com; the links below are the pages that were read.
@@ -49,7 +52,7 @@ networkingdocs.hpe.com; the links below are the pages that were read.
 | Command | Documentation |
 |---|---|
 | `start shell` | [start shell, 13.2][shell] |
-| `rm -f <file>`, `echo '<line>' >> <file>` | not verified (shell; scrapli_cfg uses `echo`) |
+| `rm -f <file>`, `printf '%s\n' '<line>' >> <file>` | not verified (shell commands) |
 | `configure`, `exit configuration-mode` | not verified (scrapli definition) |
 | `load override`, `load merge`, `load set <file>` | [Loading Configuration Files][load] |
 | `show \| compare` | not verified (scrapli_cfg) |
@@ -248,8 +251,8 @@ class JuniperJunos:
         """
         self._shell((yield Send(f"rm -f {CANDIDATE_FILE}", SHELL)))
         for line in candidate.config.splitlines():
-            echo = f"echo {_shell_quote(line)} >> {CANDIDATE_FILE}"
-            self._shell((yield Send(echo, SHELL)))
+            write = f"printf '%s\\n' {_shell_quote(line)} >> {CANDIDATE_FILE}"
+            self._shell((yield Send(write, SHELL)))
         try:
             _done((yield Send(_load_command(candidate), CONFIGURATION)), LOAD_DONE)
         except Exception:
@@ -276,7 +279,9 @@ class JuniperJunos:
         """Remove the loaded changes, leave configuration mode and delete the file.
 
         When `rollback 0` fails, configuration mode is not left, because leaving it with
-        uncommitted changes asks a question.
+        uncommitted changes asks a question. Once `rollback 0` succeeds, the candidate is
+        gone from the database, so the replies of `exit configuration-mode` and
+        `file delete` are ignored: the next load overwrites the file anyway.
 
         Args:
             candidate: Loaded candidate.
@@ -286,7 +291,7 @@ class JuniperJunos:
         """
         _status((yield Send("rollback 0", CONFIGURATION)))
         yield Send(EXIT_CONFIGURATION, CONFIGURATION)
-        _status((yield self._delete_candidate()))
+        yield self._delete_candidate()
 
     def commit(
         self,

@@ -334,13 +334,12 @@ def test_confirm_without_startup_does_not_save():
 
 
 def test_rollback_cancels_pending_commit_and_follows_its_save_flag():
-    candidate = Candidate("x", False)
-    state = OperationState(candidate=candidate, pending_save=False, last_commit_saved=True)
+    state = OperationState(pending_save=False, last_commit_saved=True)
     fake = FakePlatform(pending=True)
     output, _ = drive(rules.rollback_config(state, fake, RollbackConfigInput()))
     assert output == RollbackConfigOutput(cancelled_pending_commit=True)
     assert fake.calls == ["pending_commit", "cancel_pending"]
-    assert fake.args["pending_commit"] == {"candidate": candidate}
+    assert fake.args["pending_commit"] == {"candidate": None}
     assert state.pending_save is None
 
 
@@ -385,6 +384,21 @@ def test_rollback_rejected_raises_rollback_error():
     with pytest.raises(RollbackConfigError) as e:
         drive(rules.rollback_config(OperationState(), fake, RollbackConfigInput()))
     assert e.value.device_output == "% Error"
+
+
+@pytest.mark.parametrize(
+    ("operation", "params"),
+    [("confirm_commit", ConfirmCommitInput()), ("rollback_config", RollbackConfigInput())],
+)
+def test_confirm_and_rollback_with_candidate_raise_already_loaded(operation, params):
+    candidate = Candidate("x", False)
+    state = OperationState(candidate=candidate, pending_save=True, last_commit_saved=True)
+    fake = FakePlatform(pending=True)
+    with pytest.raises(CandidateAlreadyLoaded) as e:
+        drive(getattr(rules, operation)(state, fake, params))
+    assert e.value.operation == operation
+    assert fake.calls == []
+    assert state == OperationState(candidate=candidate, pending_save=True, last_commit_saved=True)
 
 
 # get_commit_status

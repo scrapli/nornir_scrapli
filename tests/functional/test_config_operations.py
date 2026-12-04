@@ -388,7 +388,7 @@ JUNOS_DELETE = f"file delete {JUNOS_CANDIDATE}"
 DIALOGUES["juniper_junos"] = Dialogue(
     responses={
         f"rm -f {JUNOS_CANDIDATE}": "",
-        **{f"echo '{line}' >> {JUNOS_CANDIDATE}": "" for line in CONFIG_LINES_SENT},
+        **{f"printf '%s\\n' '{line}' >> {JUNOS_CANDIDATE}": "" for line in CONFIG_LINES_SENT},
         f"load merge {JUNOS_CANDIDATE}": "load complete",
         "show | compare": JUNOS_DIFF,
         "rollback 0": "load complete",
@@ -407,7 +407,7 @@ DIALOGUES["juniper_junos"] = Dialogue(
     load=[
         "start shell",
         f"rm -f {JUNOS_CANDIDATE}",
-        *[f"echo '{line}' >> {JUNOS_CANDIDATE}" for line in CONFIG_LINES_SENT],
+        *[f"printf '%s\\n' '{line}' >> {JUNOS_CANDIDATE}" for line in CONFIG_LINES_SENT],
         "exit",
         "configure",
         f"load merge {JUNOS_CANDIDATE}",

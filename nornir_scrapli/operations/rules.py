@@ -251,7 +251,9 @@ def confirm_commit(
     """Confirm the commit that waits for confirmation.
 
     Running is copied to startup unless the connection knows that the commit had
-    `save=False`.
+    `save=False`. A loaded candidate must be committed or discarded first: on Junos and
+    IOS-XR the confirmation is a plain commit, which would also commit the candidate, and
+    reading the device outside configuration mode would leave uncommitted changes.
 
     Args:
         state: Operation state of the connection.
@@ -265,10 +267,13 @@ def confirm_commit(
         The output of `confirm_commit`.
 
     Raises:
+        CandidateAlreadyLoaded: A candidate is loaded; no command is sent.
         NoPendingCommit: No commit waits for confirmation.
         CommitConfigError: The device rejected the confirmation or the copy to startup.
     """
     operation = "confirm_commit"
+    if state.candidate is not None:
+        raise CandidateAlreadyLoaded(operation=operation)
     pending = yield from _read(platform.pending_commit(None), operation)
     if pending is None:
         raise NoPendingCommit(operation=operation)
@@ -291,7 +296,9 @@ def rollback_config(
     """Cancel the commit that waits for confirmation, or roll back the last commit.
 
     Running is then copied to startup unless the connection knows that the cancelled or
-    rolled back commit had `save=False`.
+    rolled back commit had `save=False`. A loaded candidate must be committed or discarded
+    first: on Junos the rollback replaces the candidate database, so the connection would
+    still record a candidate that no longer exists.
 
     Args:
         state: Operation state of the connection.
@@ -305,11 +312,14 @@ def rollback_config(
         The output of `rollback_config`.
 
     Raises:
+        CandidateAlreadyLoaded: A candidate is loaded; no command is sent.
         RollbackConfigError: Nothing to restore, or the device rejected the cancellation,
             the rollback or the copy to startup.
     """
     operation = "rollback_config"
-    pending = yield from _read(platform.pending_commit(state.candidate), operation)
+    if state.candidate is not None:
+        raise CandidateAlreadyLoaded(operation=operation)
+    pending = yield from _read(platform.pending_commit(None), operation)
     try:
         if pending is not None:
             yield from platform.cancel_pending(pending)
