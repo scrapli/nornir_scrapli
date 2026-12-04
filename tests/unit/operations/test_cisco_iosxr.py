@@ -18,6 +18,41 @@ FAILED_TEXT = (
     "errors"
 )
 SHOW_FAILED = "show configuration failed"
+# `rollback configuration last 2` sample output of the CRS 5.3 command reference, for 1 commit.
+# `Loading Rollback Changes.`, `Committing.` and the last line were checked on the page; the
+# other lines are not verified.
+ROLLBACK_DONE = (
+    "Loading Rollback Changes.\n"
+    "Loaded Rollback Changes in 1 sec\n"
+    "Committing.\n"
+    "1 items committed in 1 sec (0)items/sec\n"
+    "Updating.\n"
+    "Updated Commit database in 1 sec\n"
+    "Configuration successfully rolled back 1 commits."
+)
+# Marked lines as in the "Modifying a policy-map" example of `show commit changes diff`
+# (CRS 5.3 command reference); the other lines are not quoted from it.
+POLICY_MAP_DIFF = (
+    "Building configuration...\n"
+    "    policy-map pshow\n"
+    "-     class c1\n"
+    "-       police rate 100 kbps\n"
+    "       !\n"
+    "      class c2\n"
+    "   <-  police rate 100 kbps\n"
+    "   +>  police rate 200 kbps\n"
+    "    +  set precedence 1\n"
+    "       !\n"
+    "end"
+)
+MODIFIED_ONLY_DIFF = (
+    "Building configuration...\n"
+    "    policy-map pshow\n"
+    "      class c2\n"
+    "   <-  police rate 100 kbps\n"
+    "   +>  police rate 200 kbps\n"
+    "end"
+)
 FAILED_DETAIL = (
     "!! SEMANTIC ERRORS: This configuration was rejected by\n!! the system due to semantic errors."
 )
@@ -59,6 +94,25 @@ def test_load_enters_configuration_and_sends_each_line(xr):
         (" description test", CONF),
         ("!", CONF),
     ]
+
+
+@pytest.mark.parametrize("line", ["commit", "commit replace", "abort", "exit", "commit comment x"])
+def test_load_rejects_session_commands_before_any_command(xr, line):
+    config = f"hostname r2\n{line}\nntp server 192.0.2.1\n"
+
+    error, sent = drive_until_error(xr.load(loaded(config=config)))
+
+    assert isinstance(error, DeviceRejected)
+    assert repr(line) in error.device_output
+    assert sent == []
+
+
+def test_load_sends_indented_exit_lines(xr):
+    config = "router static\n address-family ipv4 unicast\n  exit\n exit\n"
+
+    _, sent = drive(xr.load(loaded(config=config)))
+
+    assert [s.input_ for s in sent][-2:] == ["  exit", " exit"]
 
 
 def test_load_failure_aborts_and_raises(xr):
@@ -135,8 +189,23 @@ def test_diff_command_runs_in_configuration_mode(xr, replace, command):
         ("- ntp server 192.0.2.1", True),
         ("interface Loopback0\n#  description changed\n!", True),
         ("!! Last configuration change at Fri Dec  4 10:00:00 2026 by admin\nend", False),
+        (POLICY_MAP_DIFF, True),
+        (MODIFIED_ONLY_DIFF, True),
+        ("    + match dscp 1 2 3", True),
+        ("   <-  police rate 100 kbps", True),
     ],
-    ids=["header-only", "blank", "added", "deleted", "modified", "comment-only"],
+    ids=[
+        "header-only",
+        "blank",
+        "added",
+        "deleted",
+        "modified",
+        "comment-only",
+        "policy-map-example",
+        "modified-only",
+        "indented-added",
+        "indented-old-value",
+    ],
 )
 def test_diff_changed_rule(xr, output, changed):
     (_, result), _ = drive(xr.diff(loaded()), default=Reply(output, False))
@@ -172,14 +241,14 @@ def test_discard_failure_raises(xr):
 def test_commit_merge_commits_then_ends(xr):
     _, sent = drive(xr.commit(loaded(), None, None, True))
 
-    assert commands(sent) == [("commit", CONF), ("end", CONF)]
+    assert commands(sent) == [("commit", CONF), ("abort", CONF)]
     assert sent[0].prompt_pattern is None
 
 
 def test_replace_commit_answers_proceed_prompt(xr):
     _, sent = drive(xr.commit(loaded(replace=True), None, None, False))
 
-    assert commands(sent) == [("commit replace", CONF), ("end", CONF)]
+    assert commands(sent) == [("commit replace", CONF), ("abort", CONF)]
     assert sent[0].prompt_pattern == r"proceed\?"
     assert sent[0].response == "yes"
 
@@ -214,7 +283,7 @@ def test_commit_failure_text_raises(xr):
     error, sent = drive_until_error(xr.commit(loaded(), None, None, False), replies)
 
     assert isinstance(error, DeviceRejected)
-    assert "end" not in [s.input_ for s in sent]
+    assert commands(sent) == [("commit", CONF), (SHOW_FAILED, CONF), ("abort", CONF)]
 
 
 def test_commit_failure_with_blank_failed_output_keeps_commit_text(xr):
@@ -244,10 +313,10 @@ def test_commit_transport_error_aborts_and_reraises(xr):
         steps.send(Reply("", False))
 
 
-def test_commit_end_reply_after_success_is_ignored(xr):
-    _, sent = drive(xr.commit(loaded(), None, None, False), {"end": Reply("% x", True)})
+def test_commit_abort_reply_after_success_is_ignored(xr):
+    _, sent = drive(xr.commit(loaded(), None, None, False), {"abort": Reply("% x", True)})
 
-    assert sent[-1].input_ == "end"
+    assert sent[-1].input_ == "abort"
 
 
 # pending commit
@@ -271,17 +340,32 @@ def test_confirm_and_cancel_are_never_reached(xr, method):
 
 
 def test_rollback_rolls_back_last_commit_in_privileged_exec(xr):
-    _, sent = drive(xr.rollback())
+    _, sent = drive(xr.rollback(), {"rollback configuration last 1": ROLLBACK_DONE})
 
     assert commands(sent) == [("rollback configuration last 1", PRIV)]
 
 
 @pytest.mark.parametrize(
-    "reply", [Reply("% Invalid input detected", True), Reply("% Failed to commit", False)]
+    "reply",
+    [
+        Reply("% Invalid input detected", True),
+        Reply("% Failed to commit", False),
+        Reply(
+            "Loading Rollback Changes.\nLoaded Rollback Changes in 1 sec\nCommitting.\n"
+            "% Failed to commit one or more configuration items. "
+            "Please use 'show configuration failed' to view the errors",
+            False,
+        ),
+        Reply("", False),
+        Reply(ROLLBACK_DONE, True),
+    ],
+    ids=["failed", "error-line", "failed-after-loading", "blank", "flagged-success"],
 )
-def test_rollback_failure_raises(xr, reply):
-    with pytest.raises(DeviceRejected):
-        drive(xr.rollback(), default=reply)
+def test_rollback_without_success_text_raises(xr, reply):
+    error, _ = drive_until_error(xr.rollback(), default=reply)
+
+    assert isinstance(error, DeviceRejected)
+    assert error.device_output == reply.text
 
 
 def test_save_startup_sends_nothing(xr):

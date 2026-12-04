@@ -435,15 +435,25 @@ XR_DIFF = (
 # between the prompts. `show commit changes diff` is described in the CRS 5.3 command
 # reference; its sample output is not documented, so the diff text follows the `+` legend
 # of `show configuration commit changes diff` (System Management Command Reference for
-# Cisco 8000 Series Routers). The output of `rollback configuration last 1` is not
-# documented (see the docstring of `nornir_scrapli/operations/platforms/cisco_iosxr.py`).
+# Cisco 8000 Series Routers). The rollback output is the `rollback configuration last 2`
+# sample of the CRS 5.3 command reference, adapted to 1 commit; only `Loading Rollback
+# Changes.`, `Committing.` and the last line were checked on the page.
+XR_ROLLBACK = (
+    "Loading Rollback Changes.\n"
+    "Loaded Rollback Changes in 1 sec\n"
+    "Committing.\n"
+    "1 items committed in 1 sec (0)items/sec\n"
+    "Updating.\n"
+    "Updated Commit database in 1 sec\n"
+    "Configuration successfully rolled back 1 commits."
+)
 
 DIALOGUES["cisco_iosxr"] = Dialogue(
     responses={
         **dict.fromkeys(CONFIG_LINES_SENT, ""),
         "show commit changes diff": XR_DIFF,
         "commit": "",
-        "rollback configuration last 1": "",
+        "rollback configuration last 1": XR_ROLLBACK,
     },
     pending={},
     load=["configure terminal", *CONFIG_LINES_SENT],
@@ -451,7 +461,7 @@ DIALOGUES["cisco_iosxr"] = Dialogue(
     discard=["abort"],
     # IOS-XR commits that wait for confirmation are not supported, so no command reads them.
     status=[],
-    commit=["commit", "end"],
+    commit=["commit", "abort"],
     commit_revert_in=[],
     confirm=[],
     rollback=["rollback configuration last 1"],

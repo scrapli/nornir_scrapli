@@ -3,7 +3,7 @@ r"""Configuration Operations on Cisco IOS-XR (`cisco_iosxr`).
 The candidate exists only in the configuration session of the open connection: `load`
 enters configuration mode with `configure terminal` and sends each line there. Nothing is
 written to a file. `commit_config` runs `commit` (`commit replace` for a replace) and
-leaves with `end`; `discard_config` runs `abort`. IOS-XR has no startup configuration: a
+leaves with `abort`; `discard_config` runs `abort`. IOS-XR has no startup configuration: a
 commit persists, so `save` is ignored.
 
 Commits that wait for confirmation are not supported: `revert_in` raises `UnsupportedInput`,
@@ -37,16 +37,17 @@ Mode handling:
   that question, so the run would wait until its timeout. While a candidate is loaded,
   every command is sent in mode `configuration`: `show` commands run there as they are.
 - scrapli reads the prompt only when the requested mode differs from the mode it last
-  entered (checked on FakeNOS). `abort` and `end` are sent with mode `configuration`, so
-  scrapli still records `configuration` after them. `load` therefore sends `configure
+  entered (checked on FakeNOS). `abort` is sent with mode `configuration`, so scrapli
+  still records `configuration` after it. `load` therefore sends `configure
   terminal` itself in mode `privileged_exec`: scrapli reads the prompt, and the lines that
   follow in mode `configuration` make it read the prompt again. Without this, a load after
   a discard or a commit would send the lines in privileged exec.
 
 Error text: scrapli flags `% Invalid input detected`, `% Incomplete command` and
 `% Ambiguous command`, but not `% Failed to commit` (Review Focus 4). A commit fails when
-scrapli flags the reply or the reply contains `% Failed to commit`. A read or a rollback
-fails when scrapli flags the reply or its first line that is not blank starts with `%`.
+scrapli flags the reply or the reply contains `% Failed to commit`. A read fails when
+scrapli flags the reply or its first line that is not blank starts with `%`. A rollback
+fails unless its output contains `Configuration successfully rolled back`.
 
 Vendor documentation of each command, checked on 2026-12-04:
 
@@ -54,7 +55,6 @@ Vendor documentation of each command, checked on 2026-12-04:
 |---|---|
 | `configure terminal` | not verified (scrapli definition) |
 | `abort` | [8000 reference][ref-8000], [ASR 9000 reference][ref-9000] |
-| `end` | [8000 reference][ref-8000] |
 | `commit`, `commit replace`, `comment` | [8000][ref-8000], [ASR 9000][ref-9000] |
 | `show configuration failed` | [8000 reference][ref-8000], [CRS 5.3 reference][ref-crs] |
 | `show configuration changes diff` | [8000 reference][ref-8000] (scrapli_cfg) |
@@ -81,13 +81,24 @@ What the pages say, and where this module differs from the plan:
 - `show configuration failed` sample output: "% Failed to commit one or more configuration
   items." and "Please use 'show configuration failed' to view the errors" ([CRS 5.3
   reference][ref-crs]).
-- Diff legend of `show configuration commit changes ... diff`: "+ indicates an added
-  line", "- indicates a deleted line", "# indicates a modified line" ([8000
-  reference][ref-8000]). The legend of `show configuration changes diff` and of
-  `show commit changes diff` was not found, so a change is any line that starts with `+`,
-  `-` or `#`: the plan gave only `+` and `-`.
-- The output of `rollback configuration last 1` is not documented, so no success text is
-  required.
+- Diff legend of `show commit changes diff`, in the Usage Guidelines of the [CRS 5.3
+  reference][ref-crs]: `+` add, `-` delete, `<-` the old value of a modified line, `+>` its
+  new value. Its "Modifying a policy-map" example shows indented marked lines, such as
+  `   <-  police rate 100 kbps`. The legend of `show configuration commit changes ... diff`
+  adds "# indicates a modified line" ([8000 reference][ref-8000]). The legend of
+  `show configuration changes diff` was not found. So a change is any line that starts,
+  after its indentation, with `+`, `-`, `#` or `<-`: the plan gave only `+` and `-` at the
+  start of the line.
+- `rollback configuration last 2` sample output, in the [CRS 5.3 reference][ref-crs]:
+  `Loading Rollback Changes.`, then `Committing.`, and last "Configuration successfully
+  rolled back 2 commits." A rollback succeeds only when the output contains
+  `Configuration successfully rolled back`.
+- After a successful commit, configuration mode is left with `abort`, not `end`. With no
+  uncommitted changes both leave without a question; if a failed commit was not detected,
+  `end` would ask whether to commit the changes, and `abort` discards them.
+- Lines of the candidate: `end` lines are not sent (above). A line that is not indented
+  and whose first word is `commit`, `abort` or `exit` would commit, discard, or leave
+  configuration mode with uncommitted changes, so `load` raises before sending any command.
 
 [ref-8000]: https://www.cisco.com/c/en/us/td/docs/iosxr/cisco8000/system-management/b-system-management/m-conf-mgmt-commands.html
 [ref-9000]: https://www.cisco.com/c/en/us/td/docs/iosxr/asr9000/general-administration/command/b-general-administration-command-ios-xr-asr9000/m_yr_conf.html
@@ -111,7 +122,10 @@ REPLACE_ANSWER = "yes"
 # Characters that a commit comment cannot hold: a line break sends a second command and
 # `?` asks the CLI for help.
 UNSENDABLE = ("\n", "\r", "?")
-CHANGE_MARKS = ("+", "-", "#")
+CHANGE_MARKS = ("+", "-", "#", "<-")
+ROLLBACK_DONE = "Configuration successfully rolled back"
+# First words of a top-level line that would commit, discard, or leave configuration mode.
+SESSION_COMMANDS = ("commit", "abort", "exit")
 NO_REVERT_IN = "IOS-XR has no documented command that reports a commit waiting for confirmation"
 
 # scrapli_cfg platform/core/cisco_iosxr/patterns.py
@@ -148,6 +162,22 @@ def _config_lines(config: str) -> List[str]:
         The lines to send.
     """
     return [line for line in config.splitlines() if line.strip() and line.strip() != "end"]
+
+
+def _session_command(config: str) -> Optional[str]:
+    """Return the first line that is not indented and starts with a session command.
+
+    Args:
+        config: Candidate configuration text.
+
+    Returns:
+        The line, or `None` when there is none.
+    """
+    for line in config.splitlines():
+        words = line.split()
+        if words and not line[0].isspace() and words[0] in SESSION_COMMANDS:
+            return line
+    return None
 
 
 def _read(reply: Reply) -> str:
@@ -205,8 +235,9 @@ class CiscoIosxr:
     def load(self, candidate: Candidate) -> Steps[None]:
         """Enter configuration mode and send each line of the candidate.
 
-        When a line is rejected, `abort` removes the lines sent and leaves configuration
-        mode, ignoring its reply, then the error is raised.
+        A line that is not indented and starts with `commit`, `abort` or `exit` raises
+        before any command is sent. When a line is rejected, `abort` removes the lines sent
+        and leaves configuration mode, ignoring its reply, then the error is raised.
 
         Args:
             candidate: Candidate to load.
@@ -215,8 +246,14 @@ class CiscoIosxr:
             Commands for the device.
 
         Raises:
-            DeviceRejected: Configuration mode is not entered, or a line is rejected.
+            DeviceRejected: The candidate holds a session command, configuration mode is not
+                entered, or a line is rejected.
         """
+        session_line = _session_command(candidate.config)
+        if session_line is not None:
+            raise DeviceRejected(
+                "the candidate cannot contain a commit, abort or exit line: " + repr(session_line)
+            )
         reply = yield Send("configure terminal", PRIVILEGED_EXEC)
         if reply.failed:
             raise DeviceRejected(reply.text)
@@ -246,7 +283,7 @@ class CiscoIosxr:
         else:
             command = "show commit changes diff"
         output = _read((yield Send(command, CONFIGURATION)))
-        changed = any(line.startswith(CHANGE_MARKS) for line in output.splitlines())
+        changed = any(line.lstrip().startswith(CHANGE_MARKS) for line in output.splitlines())
         return output, changed
 
     def discard(self, candidate: Candidate) -> Steps[None]:
@@ -272,7 +309,7 @@ class CiscoIosxr:
         revert_in: Optional[int],
         save: bool,
     ) -> Steps[None]:
-        """Commit the configuration session, then leave configuration mode.
+        """Commit the configuration session, then leave configuration mode with `abort`.
 
         When the commit fails, the output of `show configuration failed` becomes the device
         output, and `abort` removes the uncommitted changes, ignoring its reply. When the
@@ -304,7 +341,7 @@ class CiscoIosxr:
         except Exception:
             yield Send("abort", CONFIGURATION)
             raise
-        yield Send("end", CONFIGURATION)
+        yield Send("abort", CONFIGURATION)
 
     def pending_commit(self, candidate: Optional[Candidate]) -> Steps[Optional[PendingCommit]]:
         """Return `None`: commits that wait for confirmation are not supported.
@@ -354,13 +391,16 @@ class CiscoIosxr:
     def rollback(self) -> Steps[None]:
         """Roll back the last commit with `rollback configuration last 1`.
 
-        Raises `DeviceRejected` when scrapli flags the reply or its first line starts
-        with `%`.
-
         Yields:
             Commands for the device.
+
+        Raises:
+            DeviceRejected: scrapli flagged the reply, or the output does not contain
+                `Configuration successfully rolled back`.
         """
-        _read((yield Send("rollback configuration last 1", PRIVILEGED_EXEC)))
+        reply = yield Send("rollback configuration last 1", PRIVILEGED_EXEC)
+        if reply.failed or ROLLBACK_DONE not in reply.text:
+            raise DeviceRejected(reply.text)
 
     def save_startup(self) -> Steps[None]:
         """Do nothing: IOS-XR has no startup configuration.
