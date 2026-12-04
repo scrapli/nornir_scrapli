@@ -1,0 +1,358 @@
+r"""Configuration Operations on Cisco IOS-XR (`cisco_iosxr`).
+
+The candidate exists only in the configuration session of the open connection: `load`
+enters configuration mode with `configure terminal` and sends each line there. Nothing is
+written to a file. `commit_config` runs `commit` (`commit replace` for a replace) and
+leaves with `end`; `discard_config` runs `abort`. IOS-XR has no startup configuration: a
+commit persists, so `save` is ignored.
+
+Not written yet: `pending_commit`, `confirm` and `cancel_pending`. The Cisco command
+references read (below) document no command that shows a commit waiting for confirmation,
+and the plan requires the pending commit to be read from the device. The class is not
+added to `PLATFORMS` until these methods exist.
+
+Mode handling:
+
+- Leaving configuration mode with uncommitted changes asks "Uncommitted changes found,
+  commit them before exiting(yes/no/cancel)?[cancel]:" ([8000 reference][ref-8000], `end`
+  and `exit`). The scrapli definition leaves `configuration` with `end` and does not expect
+  that question, so the run would wait until its timeout. While a candidate is loaded,
+  every command is sent in mode `configuration`: `show` commands run there as they are.
+- scrapli reads the prompt only when the requested mode differs from the mode it last
+  entered (checked on FakeNOS). `abort` and `end` are sent with mode `configuration`, so
+  scrapli still records `configuration` after them. `load` therefore sends `configure
+  terminal` itself in mode `privileged_exec`: scrapli reads the prompt, and the lines that
+  follow in mode `configuration` make it read the prompt again. Without this, a load after
+  a discard or a commit would send the lines in privileged exec.
+
+Error text: scrapli flags `% Invalid input detected`, `% Incomplete command` and
+`% Ambiguous command`, but not `% Failed to commit` (Review Focus 4). A commit fails when
+scrapli flags the reply or the reply contains `% Failed to commit`. A read or a rollback
+fails when scrapli flags the reply or its first line that is not blank starts with `%`.
+
+Vendor documentation of each command, checked on 2026-12-04:
+
+| Command | Documentation |
+|---|---|
+| `configure terminal` | not verified (scrapli definition) |
+| `abort` | [8000 reference][ref-8000], [ASR 9000 reference][ref-9000] |
+| `end` | [8000 reference][ref-8000] |
+| `commit`, `commit replace`, `confirmed`, `comment` | [8000][ref-8000], [ASR 9000][ref-9000] |
+| `show configuration failed` | [8000 reference][ref-8000], [CRS 5.3 reference][ref-crs] |
+| `show configuration changes diff` | [8000 reference][ref-8000] (scrapli_cfg) |
+| `show commit changes diff` | [CRS 5.3 reference][ref-crs] (scrapli_cfg) |
+| `show configuration merge` | [8000 reference][ref-8000] (NAPALM pyIOSXR) |
+| `show running-config` in configuration mode | not verified (scrapli_cfg) |
+| `rollback configuration last 1` | [8000 reference][ref-8000] |
+
+What the pages say, and where this module differs from the plan:
+
+- `confirmed`: "commit a configuration on a trial basis for a minimum of 30 seconds and a
+  maximum of 300 seconds (5 minutes)" (all three references, and the 3.7 reference). The
+  plan gave 30 to 65535 seconds; `revert_in_problem` follows the documentation. NAPALM
+  pyIOSXR applies the same 30 to 300 range.
+- During the trial, "enter the commit command to confirm the configuration".
+- Keyword order: the syntax line lists the keywords in alphabetical order ("commit
+  [best-effort] [comment line] [confirmed [seconds | minutes minutes]] [force] [label line]
+  [replace]"). No example combines them. `comment` takes a `line`, which is assumed to take
+  the rest of the command, so it is sent last: not verified.
+- `comment`: no page found says which characters the comment may hold. A message with a
+  line break would send a second command, and `?` asks the CLI for help, so these raise
+  before any command is sent.
+- `commit replace` asks to proceed: the pages do not show the question. The pattern
+  `proceed\?` and the answer `yes` come from scrapli_cfg: not verified.
+- `show configuration failed` sample output: "% Failed to commit one or more configuration
+  items." and "Please use 'show configuration failed' to view the errors" ([CRS 5.3
+  reference][ref-crs]).
+- Diff legend of `show configuration commit changes ... diff`: "+ indicates an added
+  line", "- indicates a deleted line", "# indicates a modified line" ([8000
+  reference][ref-8000]). The legend of `show configuration changes diff` and of
+  `show commit changes diff` was not found, so a change is any line that starts with `+`,
+  `-` or `#`: the plan gave only `+` and `-`.
+- The output of `rollback configuration last 1` is not documented, so no success text is
+  required.
+
+[ref-8000]: https://www.cisco.com/c/en/us/td/docs/iosxr/cisco8000/system-management/b-system-management/m-conf-mgmt-commands.html
+[ref-9000]: https://www.cisco.com/c/en/us/td/docs/iosxr/asr9000/general-administration/command/b-general-administration-command-ios-xr-asr9000/m_yr_conf.html
+[ref-crs]: https://www.cisco.com/c/en/us/td/docs/routers/crs/software/crs_r5-3/sysman/command/reference/b-sysman-cr53xcrs/b-sysman-cr53xcrs_chapter_0110.html
+"""
+
+import re
+from typing import List, Literal, Optional, Tuple
+
+from nornir_scrapli.operations._io import Reply, Send, Steps
+from nornir_scrapli.operations.platforms.base import DeviceRejected
+from nornir_scrapli.operations.state import Candidate
+
+PRIVILEGED_EXEC = "privileged_exec"
+CONFIGURATION = "configuration"
+COMMIT_FAILED = "% Failed to commit"
+SHOW_FAILED = "show configuration failed"
+REPLACE_PROMPT = r"proceed\?"
+REPLACE_ANSWER = "yes"
+# Characters that a commit comment cannot hold: a line break sends a second command and
+# `?` asks the CLI for help.
+UNSENDABLE = ("\n", "\r", "?")
+CHANGE_MARKS = ("+", "-", "#")
+TIMER_MIN = 30
+TIMER_MAX = 300
+REVERT_IN_PROBLEM = f"IOS-XR confirms commits after {TIMER_MIN} to {TIMER_MAX} seconds"
+
+# scrapli_cfg platform/core/cisco_iosxr/patterns.py
+TIMESTAMP_PATTERN = re.compile(
+    r"^(mon|tue|wed|thu|fri|sat|sun)\s+"
+    r"(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\s+"
+    r"\d+\s+\d+:\d+:\d+((\.\d+\s\w+)|\s\d+)$",
+    flags=re.MULTILINE | re.IGNORECASE,
+)
+BUILD_CONFIG_PATTERN = re.compile(
+    r"(^building configuration\.\.\.$)", flags=re.IGNORECASE | re.MULTILINE
+)
+CONFIG_VERSION_PATTERN = re.compile(r"(^!! ios xr.*$)", flags=re.IGNORECASE | re.MULTILINE)
+CONFIG_CHANGE_PATTERN = re.compile(r"(^!! last config.*$)", flags=re.IGNORECASE | re.MULTILINE)
+OUTPUT_HEADER_PATTERN = re.compile(
+    pattern=rf"{TIMESTAMP_PATTERN.pattern}|"
+    rf"{BUILD_CONFIG_PATTERN.pattern}|"
+    rf"{CONFIG_VERSION_PATTERN.pattern}|"
+    rf"{CONFIG_CHANGE_PATTERN.pattern}",
+    flags=re.IGNORECASE | re.MULTILINE,
+)
+
+
+def _config_lines(config: str) -> List[str]:
+    """Return the lines to send in configuration mode.
+
+    Blank lines are left out. `end` lines are left out because they would leave
+    configuration mode with uncommitted changes (scrapli_cfg removes a final `end`).
+
+    Args:
+        config: Candidate configuration text.
+
+    Returns:
+        The lines to send.
+    """
+    return [line for line in config.splitlines() if line.strip() and line.strip() != "end"]
+
+
+def _read(reply: Reply) -> str:
+    """Return the output of a command that prints configuration or a diff.
+
+    Only the first line that is not blank is checked, because configuration text can
+    contain `%`; the error messages come first.
+
+    Raises:
+        DeviceRejected: scrapli flagged the output, or its first line starts with `%`.
+    """
+    first = next((line for line in reply.text.splitlines() if line.strip()), "")
+    if reply.failed or first.lstrip().startswith("%"):
+        raise DeviceRejected(reply.text)
+    return reply.text
+
+
+def _commit_command(replace: bool, message: Optional[str], revert_in: Optional[int]) -> str:
+    """Return the `commit` command.
+
+    Raises:
+        DeviceRejected: The message cannot be sent on one command line.
+    """
+    command = "commit"
+    if replace:
+        command += " replace"
+    if revert_in is not None:
+        command += f" confirmed {revert_in}"
+    if message:
+        if any(char in message for char in UNSENDABLE):
+            raise DeviceRejected(
+                "an IOS-XR commit comment cannot contain a line break or ?: " + repr(message)
+            )
+        command += f" comment {message}"
+    return command
+
+
+class CiscoIosxr:
+    """Device commands of Cisco IOS-XR for the configuration Operations."""
+
+    name = "cisco_iosxr"
+    has_startup = False
+    supports_message = True
+
+    def revert_in_problem(self, revert_in: int, replace: bool) -> Optional[str]:
+        """Return why `revert_in` cannot be used with `commit confirmed`.
+
+        Args:
+            revert_in: Seconds after which the device reverts the commit.
+            replace: Whether the candidate replaces the configuration.
+
+        Returns:
+            The reason, or `None` when the timer can be set exactly.
+        """
+        if not TIMER_MIN <= revert_in <= TIMER_MAX:
+            return REVERT_IN_PROBLEM
+        return None
+
+    def load(self, candidate: Candidate) -> Steps[None]:
+        """Enter configuration mode and send each line of the candidate.
+
+        When a line is rejected, `abort` removes the lines sent and leaves configuration
+        mode, ignoring its reply, then the error is raised.
+
+        Args:
+            candidate: Candidate to load.
+
+        Yields:
+            Commands for the device.
+
+        Raises:
+            DeviceRejected: Configuration mode is not entered, or a line is rejected.
+        """
+        reply = yield Send("configure terminal", PRIVILEGED_EXEC)
+        if reply.failed:
+            raise DeviceRejected(reply.text)
+        try:
+            for line in _config_lines(candidate.config):
+                reply = yield Send(line, CONFIGURATION)
+                if reply.failed:
+                    raise DeviceRejected(reply.text)
+        except Exception:
+            yield Send("abort", CONFIGURATION)
+            raise
+
+    def diff(self, candidate: Candidate) -> Steps[Tuple[str, bool]]:
+        """Return the device diff and whether a line is added, deleted or modified.
+
+        Args:
+            candidate: Loaded candidate.
+
+        Yields:
+            Commands for the device.
+
+        Returns:
+            The device diff and whether it changes the device.
+        """
+        if candidate.replace:
+            command = "show configuration changes diff"
+        else:
+            command = "show commit changes diff"
+        output = _read((yield Send(command, CONFIGURATION)))
+        changed = any(line.startswith(CHANGE_MARKS) for line in output.splitlines())
+        return output, changed
+
+    def discard(self, candidate: Candidate) -> Steps[None]:
+        """Remove the uncommitted changes and leave configuration mode with `abort`.
+
+        Args:
+            candidate: Loaded candidate.
+
+        Yields:
+            Commands for the device.
+
+        Raises:
+            DeviceRejected: scrapli flagged the reply.
+        """
+        reply = yield Send("abort", CONFIGURATION)
+        if reply.failed:
+            raise DeviceRejected(reply.text)
+
+    def commit(
+        self,
+        candidate: Candidate,
+        message: Optional[str],
+        revert_in: Optional[int],
+        save: bool,
+    ) -> Steps[None]:
+        """Commit the configuration session, then leave configuration mode.
+
+        When the commit fails, the output of `show configuration failed` becomes the device
+        output, and `abort` removes the uncommitted changes, ignoring its reply. When the
+        message cannot be sent or the connection fails, `abort` runs and the error is
+        raised.
+
+        Args:
+            candidate: Loaded candidate.
+            message: Comment to store with the commit.
+            revert_in: Seconds after which the device reverts the commit unless confirmed.
+            save: Ignored: an IOS-XR commit persists.
+
+        Yields:
+            Commands for the device.
+
+        Raises:
+            DeviceRejected: The message cannot be sent, or the device rejected the commit.
+        """
+        try:
+            command = _commit_command(candidate.replace, message, revert_in)
+            if candidate.replace:
+                send = Send(command, CONFIGURATION, REPLACE_PROMPT, REPLACE_ANSWER)
+            else:
+                send = Send(command, CONFIGURATION)
+            reply = yield send
+            if reply.failed or COMMIT_FAILED in reply.text:
+                details = yield Send(SHOW_FAILED, CONFIGURATION)
+                raise DeviceRejected(details.text if details.text.strip() else reply.text)
+        except Exception:
+            yield Send("abort", CONFIGURATION)
+            raise
+        yield Send("end", CONFIGURATION)
+
+    def rollback(self) -> Steps[None]:
+        """Roll back the last commit with `rollback configuration last 1`.
+
+        Raises `DeviceRejected` when scrapli flags the reply or its first line starts
+        with `%`.
+
+        Yields:
+            Commands for the device.
+        """
+        _read((yield Send("rollback configuration last 1", PRIVILEGED_EXEC)))
+
+    def save_startup(self) -> Steps[None]:
+        """Do nothing: IOS-XR has no startup configuration.
+
+        Yields:
+            No command.
+        """
+        yield from ()
+
+    def read_config(
+        self,
+        source: Literal["running", "startup", "candidate"],
+        candidate: Optional[Candidate],
+    ) -> Steps[str]:
+        """Return the running configuration or the configuration after the commit.
+
+        Args:
+            source: `running` or `candidate`.
+            candidate: Loaded candidate, or `None`. While a candidate is loaded, running is
+                read from configuration mode.
+
+        Yields:
+            Commands for the device.
+
+        Returns:
+            The configuration text.
+
+        Raises:
+            ValueError: `source` is `startup`, or `candidate` without a loaded candidate.
+        """
+        if source == "candidate":
+            if candidate is None:
+                raise ValueError("no candidate is loaded")
+            send = Send("show configuration merge", CONFIGURATION)
+        elif source == "running":
+            mode = PRIVILEGED_EXEC if candidate is None else CONFIGURATION
+            send = Send("show running-config", mode)
+        else:
+            raise ValueError("IOS-XR has no startup configuration")
+        return _read((yield send))
+
+    def clean(self, config: str) -> str:
+        """Remove the timestamp and header lines and blank lines, as scrapli_cfg does.
+
+        Args:
+            config: Configuration text.
+
+        Returns:
+            The cleaned configuration.
+        """
+        config = re.sub(pattern=OUTPUT_HEADER_PATTERN, string=config, repl="")
+        return "\n".join(line for line in config.splitlines() if line)
