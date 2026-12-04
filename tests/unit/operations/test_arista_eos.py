@@ -12,7 +12,7 @@ from nornir_scrapli.operations.platforms.base import (
 )
 from nornir_scrapli.operations.state import Candidate
 
-from .scripted import drive
+from .scripted import drive, drive_until_error
 
 SESSION = "nornir_scrapli_0123abcd"
 ROLLBACK = "flash:nornir_scrapli_rollback.cfg"
@@ -35,23 +35,6 @@ def loaded(replace=False, config="hostname r2\n"):
 
 def commands(sent):
     return [(s.input_, s.mode) for s in sent]
-
-
-def drive_until_error(steps, replies, default=Reply("", False)):
-    """Like `drive`, for steps that raise: return the exception and the sent commands."""
-    sent = []
-    try:
-        send = next(steps)
-        while True:
-            sent.append(send)
-            reply = replies.get(send.input_, default)
-            if isinstance(reply, str):
-                reply = Reply(reply, False)
-            send = steps.send(reply)
-    except StopIteration:
-        pytest.fail("the steps did not raise")
-    except Exception as exc:
-        return exc, sent
 
 
 def test_platform_is_registered_with_its_attributes():
@@ -309,7 +292,6 @@ def test_pending_commit_reads_eos_4_32_commit_timer_session_name(eos):
 @pytest.mark.parametrize(
     "output",
     [
-        "",
         sessions_json(),
         sessions_json(done={"state": "completed"}, open={"state": "pending"}),
         json.dumps({"sessions": {}, "commitTimerSessionName": ""}),
@@ -321,7 +303,18 @@ def test_pending_commit_none(eos, output):
     assert pending is None
 
 
-@pytest.mark.parametrize("reply", [Reply("% Error", True), Reply("not json", False)])
+@pytest.mark.parametrize(
+    "reply",
+    [
+        Reply("% Error", True),
+        Reply("not json", False),
+        Reply("", False),
+        Reply("  \n", False),
+        Reply('{"sessions": {"s1": {"state": null}}}', False),
+        Reply('{"sessions": []}', False),
+    ],
+    ids=["failed", "not-json", "blank", "whitespace", "state-null", "sessions-list"],
+)
 def test_pending_commit_unreadable_output_raises(eos, reply):
     with pytest.raises(DeviceRejected):
         drive(eos.pending_commit(None), default=reply)

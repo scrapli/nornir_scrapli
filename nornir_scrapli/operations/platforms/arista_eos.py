@@ -141,10 +141,10 @@ def _pending_session(output: str) -> Optional[str]:
         The session name, or `None` when no commit waits for confirmation.
 
     Raises:
-        DeviceRejected: The output is not the expected JSON.
+        DeviceRejected: The output is blank or is not the expected JSON. The device always
+            lists its sessions, so reading such output as "no pending commit" could let a
+            commit or a rollback run while a commit timer runs.
     """
-    if not output.strip():
-        return None
     try:
         data = json.loads(output)
         name = data.get("commitTimerSessionName")
@@ -153,7 +153,7 @@ def _pending_session(output: str) -> Optional[str]:
         for session, details in data.get("sessions", {}).items():
             if "pendingCommitTimer" in details.get("state", ""):
                 return str(session)
-    except (ValueError, AttributeError) as exc:
+    except (ValueError, AttributeError, TypeError) as exc:
         raise DeviceRejected(output) from exc
     return None
 

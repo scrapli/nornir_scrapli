@@ -610,6 +610,62 @@ def test_configure_discard_rejected_on_dry_run_carries_configure():
     assert fake.calls == ["load", "diff", "discard"]
 
 
+# DeviceRejected from the steps that read the device
+
+
+@pytest.mark.parametrize(
+    ("operation", "params", "state"),
+    [
+        ("commit_config", CommitConfigInput(), OperationState(candidate=Candidate("x", False))),
+        ("confirm_commit", ConfirmCommitInput(), OperationState()),
+        ("rollback_config", RollbackConfigInput(), OperationState()),
+        ("get_commit_status", GetCommitStatusInput(), OperationState()),
+    ],
+)
+def test_pending_commit_rejected_raises_device_rejected_error(operation, params, state):
+    fake = FakePlatform(rejects={"pending_commit": "% unreadable"})
+    with pytest.raises(DeviceRejectedError) as e:
+        drive(getattr(rules, operation)(state, fake, params))
+    assert type(e.value) is DeviceRejectedError
+    assert e.value.operation == operation and e.value.device_output == "% unreadable"
+    assert fake.calls == ["pending_commit"]
+
+
+def test_diff_rejected_raises_device_rejected_error():
+    state = OperationState(candidate=Candidate("x", False))
+    fake = FakePlatform(rejects={"diff": "% diff failed"})
+    with pytest.raises(DeviceRejectedError) as e:
+        drive(rules.diff_config(state, fake, DiffConfigInput()))
+    assert type(e.value) is DeviceRejectedError
+    assert e.value.operation == "diff_config" and e.value.device_output == "% diff failed"
+    assert state.candidate is not None
+
+
+@pytest.mark.parametrize(
+    ("operation", "params", "state"),
+    [
+        ("diff_config", DiffConfigInput(), OperationState(candidate=Candidate("x", True))),
+        ("get_config", GetConfigInput(), OperationState()),
+    ],
+)
+def test_read_config_rejected_raises_device_rejected_error(operation, params, state):
+    fake = FakePlatform(rejects={"read_config": "% read failed"})
+    with pytest.raises(DeviceRejectedError) as e:
+        drive(getattr(rules, operation)(state, fake, params))
+    assert type(e.value) is DeviceRejectedError
+    assert e.value.operation == operation and e.value.device_output == "% read failed"
+
+
+def test_configure_read_rejected_discards_then_raises_device_rejected_error():
+    state = OperationState()
+    fake = FakePlatform(rejects={"diff": "% diff failed"})
+    with pytest.raises(DeviceRejectedError) as e:
+        drive(rules.configure(state, fake, ConfigureInput(config="x"), dry_run=False))
+    assert e.value.operation == "configure" and e.value.device_output == "% diff failed"
+    assert fake.calls == ["load", "diff", "discard"]
+    assert state.candidate is None
+
+
 # connection errors, driven by the sync runner
 
 

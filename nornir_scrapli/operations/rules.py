@@ -40,10 +40,32 @@ from nornir_operations.exceptions import (
 )
 from nornir_operations.getters import GetConfigInput, GetConfigOutput
 
-from nornir_scrapli.operations._io import Steps
+from nornir_scrapli.operations._io import Steps, T
 from nornir_scrapli.operations.diff import client_diff
 from nornir_scrapli.operations.platforms.base import DeviceRejected, Platform, RollbackUnavailable
 from nornir_scrapli.operations.state import Candidate, OperationState
+
+
+def _read(steps: Steps[T], operation: str) -> Steps[T]:
+    """Run a platform step that reads the device, converting its rejection.
+
+    Args:
+        steps: `platform.diff`, `platform.read_config` or `platform.pending_commit`.
+        operation: Name of the Operation that the error carries.
+
+    Yields:
+        Commands for the device; each one receives the device `Reply`.
+
+    Returns:
+        The return value of the step.
+
+    Raises:
+        DeviceRejectedError: The device rejected the command or its output is unreadable.
+    """
+    try:
+        return (yield from steps)
+    except DeviceRejected as exc:
+        raise DeviceRejectedError(operation=operation, device_output=exc.device_output) from exc
 
 
 def load_config(
@@ -112,10 +134,10 @@ def diff_config(
     candidate = state.candidate
     if candidate is None:
         raise NoCandidateLoaded(operation=operation)
-    device_diff, changed = yield from platform.diff(candidate)
+    device_diff, changed = yield from _read(platform.diff(candidate), operation)
     if not candidate.replace:
         return DiffConfigOutput(device_diff=device_diff, changed=changed)
-    running = yield from platform.read_config("running", candidate)
+    running = yield from _read(platform.read_config("running", candidate), operation)
     unified, additions, subtractions = client_diff(
         platform.clean(running), platform.clean(candidate.config)
     )
@@ -196,7 +218,7 @@ def commit_config(
     candidate = state.candidate
     if candidate is None:
         raise NoCandidateLoaded(operation=operation)
-    pending = yield from platform.pending_commit(candidate)
+    pending = yield from _read(platform.pending_commit(candidate), operation)
     if pending is not None:
         raise PendingCommitExists(operation=operation)
     if params.message and not platform.supports_message:
@@ -247,7 +269,7 @@ def confirm_commit(
         CommitConfigError: The device rejected the confirmation or the copy to startup.
     """
     operation = "confirm_commit"
-    pending = yield from platform.pending_commit(None)
+    pending = yield from _read(platform.pending_commit(None), operation)
     if pending is None:
         raise NoPendingCommit(operation=operation)
     saved = False
@@ -287,7 +309,7 @@ def rollback_config(
             the rollback or the copy to startup.
     """
     operation = "rollback_config"
-    pending = yield from platform.pending_commit(state.candidate)
+    pending = yield from _read(platform.pending_commit(state.candidate), operation)
     try:
         if pending is not None:
             yield from platform.cancel_pending(pending)
@@ -321,7 +343,8 @@ def get_commit_status(
     Returns:
         The output of `get_commit_status`; `revert_in` is always `None`.
     """
-    pending = yield from platform.pending_commit(state.candidate)
+    operation = "get_commit_status"
+    pending = yield from _read(platform.pending_commit(state.candidate), operation)
     return GetCommitStatusOutput(pending_confirmation=pending is not None, revert_in=None)
 
 
@@ -416,7 +439,7 @@ def get_config(
         )
     if params.source == "candidate" and state.candidate is None:
         raise NoCandidateLoaded(operation=operation)
-    config = yield from platform.read_config(params.source, state.candidate)
+    config = yield from _read(platform.read_config(params.source, state.candidate), operation)
     if params.clean:
         config = platform.clean(config)
     return GetConfigOutput(source=params.source, config=config)
