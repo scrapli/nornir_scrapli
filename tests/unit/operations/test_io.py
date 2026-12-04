@@ -8,8 +8,9 @@ from .scripted import drive
 
 
 class FakeCli:
-    def __init__(self, outputs, failed=False):
+    def __init__(self, outputs, failed=False, raising=None):
         self.outputs = outputs
+        self.raising = raising or {}
         self.failed = failed
         self.calls = []
 
@@ -18,6 +19,8 @@ class FakeCli:
 
     def send_input(self, input_, requested_mode=""):
         self.calls.append(("send_input", input_, requested_mode))
+        if input_ in self.raising:
+            raise self.raising[input_]
         return self._result(input_)
 
     def send_prompted_input(self, input_, prompt, prompt_pattern, response, requested_mode=""):
@@ -72,3 +75,70 @@ def test_drive_returns_value_and_sent_commands():
         Send("show a", mode="privileged_exec"),
         Send("copy x y", prompt_pattern=r"Destination filename", response=""),
     ]
+
+
+class Seen:
+    def __init__(self):
+        self.error = None
+        self.closed = False
+
+
+def _steps_with_cleanup(seen):
+    try:
+        yield Send("commit")
+    except Exception as exc:
+        seen.error = exc
+        try:
+            yield Send("cleanup 1")
+            yield Send("cleanup 2")
+        except GeneratorExit:
+            seen.closed = True
+            raise
+        raise
+    return "done"
+
+
+def _no_handler():
+    yield Send("commit")
+    return "done"
+
+
+async def _run(mode, cli, steps):
+    if mode == "sync":
+        return run_sync(cli, steps)
+    return await run_async(cli, steps)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["sync", "async"])
+async def test_connection_error_is_thrown_into_generator_and_cleanup_is_sent(mode):
+    error = TimeoutError("timeout")
+    cli = FakeCli({}, raising={"commit": error})
+    seen = Seen()
+    with pytest.raises(TimeoutError) as e:
+        await _run(mode, cli, _steps_with_cleanup(seen))
+    assert e.value is error and seen.error is error
+    assert [call[1] for call in cli.calls] == ["commit", "cleanup 1", "cleanup 2"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["sync", "async"])
+async def test_second_connection_error_raises_original(mode):
+    first, second = TimeoutError("first"), ConnectionError("second")
+    cli = FakeCli({}, raising={"commit": first, "cleanup 1": second})
+    seen = Seen()
+    with pytest.raises(TimeoutError) as e:
+        await _run(mode, cli, _steps_with_cleanup(seen))
+    assert e.value is first and e.value.__context__ is second
+    assert seen.closed is True
+    assert [call[1] for call in cli.calls] == ["commit", "cleanup 1"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["sync", "async"])
+async def test_connection_error_without_handler_propagates(mode):
+    error = TimeoutError("timeout")
+    cli = FakeCli({}, raising={"commit": error})
+    with pytest.raises(TimeoutError) as e:
+        await _run(mode, cli, _no_handler())
+    assert e.value is error

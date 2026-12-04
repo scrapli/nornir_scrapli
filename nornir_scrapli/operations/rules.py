@@ -30,6 +30,7 @@ from nornir_operations.config import (
 from nornir_operations.exceptions import (
     CandidateAlreadyLoaded,
     CommitConfigError,
+    DeviceRejectedError,
     LoadConfigError,
     NoCandidateLoaded,
     NoPendingCommit,
@@ -128,7 +129,11 @@ def diff_config(
 
 
 def discard_config(
-    state: OperationState, platform: Platform, params: DiscardConfigInput
+    state: OperationState,
+    platform: Platform,
+    params: DiscardConfigInput,
+    *,
+    operation: str = "discard_config",
 ) -> Steps[DiscardConfigOutput]:
     """Remove the loaded candidate; reports `discarded=False` when none is loaded.
 
@@ -136,17 +141,24 @@ def discard_config(
         state: Operation state of the connection.
         platform: Platform of the host.
         params: Input of `discard_config`.
+        operation: Name of the Operation that the errors carry.
 
     Yields:
         Commands for the device; each one receives the device `Reply`.
 
     Returns:
         The output of `discard_config`.
+
+    Raises:
+        DeviceRejectedError: The device rejected the discard; the candidate stays loaded.
     """
     candidate = state.candidate
     if candidate is None:
         return DiscardConfigOutput(discarded=False)
-    yield from platform.discard(candidate)
+    try:
+        yield from platform.discard(candidate)
+    except DeviceRejected as exc:
+        raise DeviceRejectedError(operation=operation, device_output=exc.device_output) from exc
     state.candidate = None
     return DiscardConfigOutput(discarded=True)
 
@@ -232,15 +244,20 @@ def confirm_commit(
 
     Raises:
         NoPendingCommit: No commit waits for confirmation.
+        CommitConfigError: The device rejected the confirmation or the copy to startup.
     """
+    operation = "confirm_commit"
     pending = yield from platform.pending_commit(None)
     if pending is None:
-        raise NoPendingCommit(operation="confirm_commit")
-    yield from platform.confirm(pending)
+        raise NoPendingCommit(operation=operation)
     saved = False
-    if platform.has_startup and state.pending_save is not False:
-        yield from platform.save_startup()
-        saved = True
+    try:
+        yield from platform.confirm(pending)
+        if platform.has_startup and state.pending_save is not False:
+            yield from platform.save_startup()
+            saved = True
+    except DeviceRejected as exc:
+        raise CommitConfigError(operation=operation, device_output=exc.device_output) from exc
     state.last_commit_saved = saved
     state.pending_save = None
     return ConfirmCommitOutput(saved=saved)
@@ -266,27 +283,25 @@ def rollback_config(
         The output of `rollback_config`.
 
     Raises:
-        RollbackConfigError: Nothing to restore, or the device rejected the rollback.
+        RollbackConfigError: Nothing to restore, or the device rejected the cancellation,
+            the rollback or the copy to startup.
     """
+    operation = "rollback_config"
     pending = yield from platform.pending_commit(state.candidate)
-    if pending is not None:
-        yield from platform.cancel_pending(pending)
-        save_flag = state.pending_save
-        state.pending_save = None
-    else:
-        try:
+    try:
+        if pending is not None:
+            yield from platform.cancel_pending(pending)
+            save_flag = state.pending_save
+            state.pending_save = None
+        else:
             yield from platform.rollback()
-        except RollbackUnavailable as exc:
-            raise RollbackConfigError(
-                operation="rollback_config", device_output=str(exc) or None
-            ) from exc
-        except DeviceRejected as exc:
-            raise RollbackConfigError(
-                operation="rollback_config", device_output=exc.device_output
-            ) from exc
-        save_flag = state.last_commit_saved
-    if platform.has_startup and save_flag is not False:
-        yield from platform.save_startup()
+            save_flag = state.last_commit_saved
+        if platform.has_startup and save_flag is not False:
+            yield from platform.save_startup()
+    except RollbackUnavailable as exc:
+        raise RollbackConfigError(operation=operation, device_output=str(exc) or None) from exc
+    except DeviceRejected as exc:
+        raise RollbackConfigError(operation=operation, device_output=exc.device_output) from exc
     return RollbackConfigOutput(cancelled_pending_commit=pending is not None)
 
 
@@ -351,10 +366,12 @@ def configure(
     except Exception:
         if state.candidate is not None:
             with suppress(Exception):
-                yield from discard_config(state, platform, DiscardConfigInput())
+                yield from discard_config(
+                    state, platform, DiscardConfigInput(), operation=operation
+                )
         raise
     if commit is None:
-        yield from discard_config(state, platform, DiscardConfigInput())
+        yield from discard_config(state, platform, DiscardConfigInput(), operation=operation)
         return ConfigureOutput(diff=diff, committed=False, pending_confirmation=False, saved=False)
     return ConfigureOutput(
         diff=diff,

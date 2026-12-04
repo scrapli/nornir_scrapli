@@ -1,3 +1,5 @@
+from types import SimpleNamespace
+
 import pytest
 from nornir_operations.config import (
     CommitConfigInput,
@@ -17,6 +19,7 @@ from nornir_operations.config import (
 from nornir_operations.exceptions import (
     CandidateAlreadyLoaded,
     CommitConfigError,
+    DeviceRejectedError,
     LoadConfigError,
     NoCandidateLoaded,
     NoPendingCommit,
@@ -27,7 +30,7 @@ from nornir_operations.exceptions import (
 from nornir_operations.getters import GetConfigInput, GetConfigOutput
 
 from nornir_scrapli.operations import rules
-from nornir_scrapli.operations._io import Send
+from nornir_scrapli.operations._io import Send, run_sync
 from nornir_scrapli.operations.platforms.base import (
     DeviceRejected,
     PendingCommit,
@@ -58,6 +61,7 @@ class FakePlatform:
         changed=True,
         running="hostname r1\n",
         discard_fails=False,
+        rejects=None,
     ):
         self.has_startup = has_startup
         self.supports_message = supports_message
@@ -71,6 +75,7 @@ class FakePlatform:
         self.changed = changed
         self.running = running
         self.discard_fails = discard_fails
+        self.rejects = rejects or {}
         self.calls = []
         self.args = {}
 
@@ -78,6 +83,8 @@ class FakePlatform:
         self.calls.append(name)
         self.args[name] = kwargs
         yield Send(name)
+        if name in self.rejects:
+            raise DeviceRejected(self.rejects[name])
 
     def revert_in_problem(self, revert_in, replace):
         return self.revert_problem
@@ -549,3 +556,98 @@ def test_get_config_candidate():
     state = OperationState(candidate=Candidate("hostname r2\n", False))
     output, _ = drive(rules.get_config(state, FakePlatform(), GetConfigInput(source="candidate")))
     assert output == GetConfigOutput(source="candidate", config="hostname r2\n")
+
+
+# DeviceRejected from steps without their own catalog error
+
+
+def test_discard_rejected_raises_device_rejected_error_and_keeps_candidate():
+    state = OperationState(candidate=Candidate("x", False))
+    fake = FakePlatform(rejects={"discard": "% discard failed"})
+    with pytest.raises(DeviceRejectedError) as e:
+        drive(rules.discard_config(state, fake, DiscardConfigInput()))
+    assert type(e.value) is DeviceRejectedError
+    assert e.value.operation == "discard_config" and e.value.device_output == "% discard failed"
+    assert state.candidate is not None
+
+
+def test_confirm_rejected_raises_commit_error():
+    fake = FakePlatform(pending=True, rejects={"confirm": "% confirm failed"})
+    with pytest.raises(CommitConfigError) as e:
+        drive(rules.confirm_commit(OperationState(), fake, ConfirmCommitInput()))
+    assert e.value.operation == "confirm_commit" and e.value.device_output == "% confirm failed"
+    assert "save_startup" not in fake.calls
+
+
+def test_confirm_save_rejected_raises_commit_error():
+    fake = FakePlatform(pending=True, rejects={"save_startup": "% copy failed"})
+    with pytest.raises(CommitConfigError) as e:
+        drive(rules.confirm_commit(OperationState(), fake, ConfirmCommitInput()))
+    assert e.value.operation == "confirm_commit" and e.value.device_output == "% copy failed"
+
+
+def test_rollback_cancel_rejected_raises_rollback_error():
+    fake = FakePlatform(pending=True, rejects={"cancel_pending": "% cancel failed"})
+    with pytest.raises(RollbackConfigError) as e:
+        drive(rules.rollback_config(OperationState(), fake, RollbackConfigInput()))
+    assert e.value.operation == "rollback_config" and e.value.device_output == "% cancel failed"
+    assert "save_startup" not in fake.calls
+
+
+def test_rollback_save_rejected_raises_rollback_error():
+    fake = FakePlatform(rejects={"save_startup": "% copy failed"})
+    with pytest.raises(RollbackConfigError) as e:
+        drive(rules.rollback_config(OperationState(), fake, RollbackConfigInput()))
+    assert e.value.operation == "rollback_config" and e.value.device_output == "% copy failed"
+
+
+def test_configure_discard_rejected_on_dry_run_carries_configure():
+    state = OperationState()
+    fake = FakePlatform(rejects={"discard": "% discard failed"})
+    with pytest.raises(DeviceRejectedError) as e:
+        drive(rules.configure(state, fake, ConfigureInput(config="x"), dry_run=True))
+    assert e.value.operation == "configure"
+    assert fake.calls == ["load", "diff", "discard"]
+
+
+# connection errors, driven by the sync runner
+
+
+class RaisingCli:
+    """Connection that raises on the given commands and records what it sends."""
+
+    def __init__(self, *failing):
+        self.failing = failing
+        self.sent = []
+
+    def send_input(self, *, input_, requested_mode=""):
+        self.sent.append(input_)
+        if input_ in self.failing:
+            raise TimeoutError(f"timeout on {input_}")
+        return SimpleNamespace(result="", failed=False)
+
+
+def test_connection_error_during_commit_clears_candidate():
+    state = OperationState(candidate=Candidate("x", False))
+    with pytest.raises(TimeoutError) as e:
+        run_sync(
+            RaisingCli("commit"), rules.commit_config(state, FakePlatform(), CommitConfigInput())
+        )
+    assert e.value is not None and state.candidate is None
+
+
+def test_connection_error_during_configure_diff_discards():
+    state = OperationState()
+    cli = RaisingCli("diff")
+    with pytest.raises(TimeoutError) as e:
+        run_sync(cli, rules.configure(state, FakePlatform(), ConfigureInput(config="x"), False))
+    assert str(e.value) == "timeout on diff"
+    assert cli.sent == ["load", "diff", "discard"] and state.candidate is None
+
+
+def test_connection_error_during_configure_commit_does_not_discard():
+    state = OperationState()
+    cli = RaisingCli("commit")
+    with pytest.raises(TimeoutError):
+        run_sync(cli, rules.configure(state, FakePlatform(), ConfigureInput(config="x"), False))
+    assert cli.sent == ["load", "diff", "pending_commit", "commit"] and state.candidate is None

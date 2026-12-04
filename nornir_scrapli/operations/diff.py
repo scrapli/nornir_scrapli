@@ -24,8 +24,8 @@ def client_diff(running: str, candidate: str) -> Tuple[str, List[str], List[str]
             lineterm="",
         )
     )
-    additions = [line[1:] for line in lines if line.startswith("+") and not line.startswith("+++")]
-    subtractions = [
-        line[1:] for line in lines if line.startswith("-") and not line.startswith("---")
-    ]
+    # The first two lines are the `---` and `+++` headers; `@@` lines start each hunk.
+    body = [line for line in lines[2:] if not line.startswith("@@")]
+    additions = [line[1:] for line in body if line.startswith("+")]
+    subtractions = [line[1:] for line in body if line.startswith("-")]
     return "\n".join(lines), additions, subtractions
