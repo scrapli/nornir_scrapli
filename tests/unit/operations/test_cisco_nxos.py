@@ -218,6 +218,20 @@ def test_merge_diff_lists_lines_missing_from_running(nxos):
     assert changed is True
 
 
+def test_merge_diff_compares_each_line_with_its_parent_lines(nxos):
+    # `mtu 9216` is in running under another interface only, so it is missing under
+    # `interface Ethernet1/5`.
+    running = "interface Ethernet1/1\n  mtu 9216\ninterface Ethernet1/5\n  description edge\n"
+    config = "interface Ethernet1/5\n  mtu 9216\n"
+
+    (device_diff, changed), _ = drive(
+        nxos.diff(loaded(config=config)), {"show running-config": running}
+    )
+
+    assert device_diff == "mtu 9216"
+    assert changed is True
+
+
 def test_merge_diff_without_missing_lines_is_no_change(nxos):
     running = "hostname r1\ninterface Ethernet1/1\n  mtu 9216\n"
 

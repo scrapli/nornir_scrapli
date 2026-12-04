@@ -73,7 +73,7 @@ https://www.firewall.cx/cisco/cisco-data-center/cisco-nexus-checkpoint-rollback-
 """
 
 import re
-from typing import Literal, Optional, Tuple
+from typing import List, Literal, Optional, Tuple
 
 from nornir_scrapli.operations._io import Reply, Send, Steps
 from nornir_scrapli.operations.platforms._tcl import write_file_steps
@@ -176,6 +176,34 @@ def _left_tcl(reply: Reply) -> bool:
     return not reply.failed and all(line == TCL_EXIT_TEXT for line in lines)
 
 
+def _line_paths(config: str) -> List[Tuple[str, ...]]:
+    """Return each configuration line with the lines it is nested under.
+
+    A line is nested under the nearest line above it that is less indented, as
+    `mtu 9216` under `interface Ethernet1/5`. Lines that are blank or start with `!` are
+    left out. The lines are stripped, so a different indentation of the same nesting gives
+    the same path.
+
+    Args:
+        config: Configuration text.
+
+    Returns:
+        One tuple per line: its parent lines, outermost first, then the line itself.
+    """
+    paths: List[Tuple[str, ...]] = []
+    parents: List[Tuple[int, str]] = []
+    for line in config.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("!"):
+            continue
+        indent = len(line) - len(line.lstrip())
+        while parents and parents[-1][0] >= indent:
+            parents.pop()
+        paths.append((*(text for _, text in parents), stripped))
+        parents.append((indent, stripped))
+    return paths
+
+
 def _replace_changes(output: str) -> bool:
     """Return whether the rollback patch contains a command.
 
@@ -257,6 +285,10 @@ class CiscoNxos:
     def diff(self, candidate: Candidate) -> Steps[Tuple[str, bool]]:
         """Return the rollback patch of a replace, or the merge lines missing from running.
 
+        A merge line is missing when running has no line with the same text under the same
+        parent lines (see `_line_paths`). The diff lists the missing lines without their
+        parent lines.
+
         Args:
             candidate: Loaded candidate.
 
@@ -271,12 +303,9 @@ class CiscoNxos:
             output = _status((yield Send(command, PRIVILEGED_EXEC)))
             return output, _replace_changes(output)
         running = _read((yield Send("show running-config", PRIVILEGED_EXEC)))
-        present = {line.strip() for line in running.splitlines()}
-        missing = []
-        for line in self.clean(candidate.config).splitlines():
-            stripped = line.strip()
-            if stripped and not stripped.startswith("!") and stripped not in present:
-                missing.append(stripped)
+        present = set(_line_paths(running))
+        candidate_paths = _line_paths(self.clean(candidate.config))
+        missing = [path[-1] for path in candidate_paths if path not in present]
         return "\n".join(missing), bool(missing)
 
     def discard(self, candidate: Candidate) -> Steps[None]:
