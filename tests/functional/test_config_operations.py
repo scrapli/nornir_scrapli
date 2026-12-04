@@ -1,10 +1,43 @@
 """Functional tests of the configuration Operations over FakeNOS."""
 
+import json
+from dataclasses import dataclass
+from types import SimpleNamespace
+
 import pytest
+from nornir_operations.config import (
+    CommitConfig,
+    CommitConfigInput,
+    Configure,
+    ConfigureInput,
+    ConfirmCommit,
+    DiffConfig,
+    DiscardConfig,
+    GetCommitStatus,
+    LoadConfig,
+    LoadConfigInput,
+    RollbackConfig,
+)
+from nornir_operations.exceptions import LoadConfigError
 
 from functional.config_script import script, sent
 from functional.constants import expected_default_prompt
+from nornir.core.operations import OperationRegistry
+from nornir_scrapli.operations import tasks
+from nornir_scrapli.operations.platforms import arista_eos
 from nornir_scrapli.tasks import send_command
+
+OPERATION_NAMES = [
+    "load_config",
+    "diff_config",
+    "discard_config",
+    "commit_config",
+    "confirm_commit",
+    "rollback_config",
+    "get_commit_status",
+    "configure",
+    "get_config",
+]
 
 
 @pytest.mark.parametrize("platform", ["arista_eos"])
@@ -76,3 +109,218 @@ def test_scrapli_enters_and_leaves_modes_through_the_static_entries(
     cli.enter_mode(default_mode)
 
     assert sent(host_name) == ([enter] if leave is None else [enter, leave])
+
+
+# Journeys of the configuration Operations. Each platform describes its device dialogue in
+# a `Dialogue`: the scripted responses, and the commands that each step sends.
+
+CONFIG = "hostname nornir-functional\nntp server 192.0.2.1\n"
+CONFIG_LINES_SENT = ["hostname nornir-functional", "ntp server 192.0.2.1"]
+
+
+@dataclass(frozen=True)
+class Dialogue:
+    """Scripted responses of one platform and the commands each step sends.
+
+    Attributes:
+        responses: Responses for every journey; `no_pending` is answered by default.
+        pending: Responses of the status command for a commit that waits: first none, then
+            the waiting commit.
+        load: Commands of a merge `load_config`.
+        diff: Commands of `diff_config` for a merge.
+        discard: Commands of `discard_config`.
+        status: Commands that read whether a commit waits for confirmation.
+        commit: Commands of `commit_config` with the default input, after `status`.
+        commit_revert_in: Commands of `commit_config(revert_in=90, save=True)`, after
+            `status`.
+        confirm: Commands of `confirm_commit` after `status`, saving to startup.
+        rollback: Commands of `rollback_config` without a pending commit, after `status`.
+        diff_output: Device diff that the scripted `diff` returns.
+    """
+
+    responses: dict
+    pending: dict
+    load: list
+    diff: list
+    discard: list
+    status: list
+    commit: list
+    commit_revert_in: list
+    confirm: list
+    rollback: list
+    diff_output: str
+
+
+EOS_SESSION = "nornir_scrapli_test"
+EOS_ROLLBACK = "flash:nornir_scrapli_rollback.cfg"
+EOS_STATUS = "show configuration sessions detail | json"
+EOS_DIFF = "--- system:/running-config\n+++ session:/nornir_scrapli_test-session-config\n+hostname nornir-functional"
+# JSON shape of `show configuration sessions detail` as NAPALM `eos.py`
+# `_get_pending_commits` reads it; Arista's documentation could not be read (see the
+# docstring of `nornir_scrapli/operations/platforms/arista_eos.py`).
+EOS_NO_PENDING = json.dumps(
+    {"sessions": {EOS_SESSION: {"state": "pending", "commitBy": 0}}, "maxOpenSessions": 5}
+)
+EOS_PENDING = json.dumps(
+    {"sessions": {EOS_SESSION: {"state": "pendingCommitTimer", "commitBy": 1000.0}}}
+)
+
+DIALOGUES = {
+    "arista_eos": Dialogue(
+        responses={
+            **dict.fromkeys(["rollback clean-config", *CONFIG_LINES_SENT], ""),
+            f"show session-config named {EOS_SESSION} diffs": EOS_DIFF,
+            f"configure session {EOS_SESSION} abort": "",
+            f"configure session {EOS_SESSION} commit": "",
+            f"configure session {EOS_SESSION} commit timer 00:01:30": "",
+            f"copy running-config {EOS_ROLLBACK}": "Copy completed successfully.",
+            "copy running-config startup-config": "Copy completed successfully.",
+            EOS_STATUS: EOS_NO_PENDING,
+            f"dir {EOS_ROLLBACK}": (
+                "Directory of flash:/nornir_scrapli_rollback.cfg\n\n"
+                "       -rw-        1234           Dec  4 10:00  nornir_scrapli_rollback.cfg"
+            ),
+            f"configure replace {EOS_ROLLBACK}": "",
+        },
+        pending={EOS_STATUS: [EOS_NO_PENDING, EOS_PENDING, EOS_NO_PENDING]},
+        load=[f"configure session {EOS_SESSION}", *CONFIG_LINES_SENT, "end"],
+        diff=[f"show session-config named {EOS_SESSION} diffs"],
+        discard=[f"configure session {EOS_SESSION} abort"],
+        status=[EOS_STATUS],
+        commit=[
+            f"copy running-config {EOS_ROLLBACK}",
+            f"configure session {EOS_SESSION} commit",
+            "copy running-config startup-config",
+        ],
+        commit_revert_in=[
+            f"copy running-config {EOS_ROLLBACK}",
+            f"configure session {EOS_SESSION} commit timer 00:01:30",
+        ],
+        confirm=[f"configure session {EOS_SESSION} commit", "copy running-config startup-config"],
+        rollback=[
+            f"dir {EOS_ROLLBACK}",
+            f"configure replace {EOS_ROLLBACK}",
+            "copy running-config startup-config",
+        ],
+        diff_output=EOS_DIFF,
+    ),
+}
+
+JOURNEY_PLATFORMS = list(DIALOGUES)
+
+
+@pytest.fixture
+def journey(config_nornir, platform, monkeypatch):
+    """Register the sync tasks for the platform, script its responses, and give the host."""
+    monkeypatch.setattr(arista_eos, "new_session_name", lambda: EOS_SESSION)
+    for name in OPERATION_NAMES:
+        OperationRegistry.register(
+            operation=name,
+            platform=platform,
+            connection="scrapli",
+            task=getattr(tasks, name),
+            replace=True,
+        )
+    host = next(iter(config_nornir.inventory.hosts))
+    dialogue = DIALOGUES[platform]
+    script(host, dialogue.responses)
+    try:
+        yield SimpleNamespace(nr=config_nornir, host=host, dialogue=dialogue)
+    finally:
+        for name in OPERATION_NAMES:
+            OperationRegistry.deregister(operation=name, platform=platform, connection="scrapli")
+
+
+def run(journey, operation, params=None):
+    """Run one Operation on the host and return its result, which must not have failed."""
+    result = journey.nr.run_operation(operation, params, connection="scrapli").result()
+    host_result = result[journey.host][0]
+    assert host_result.exception is None, host_result.exception
+    return host_result
+
+
+@pytest.mark.parametrize("platform", JOURNEY_PLATFORMS)
+def test_p1_configure_dry_run_then_commit(journey, monkeypatch):
+    d = journey.dialogue
+    monkeypatch.setattr(journey.nr.data, "dry_run", True)
+    dry = run(journey, Configure, ConfigureInput(config=CONFIG))
+    monkeypatch.setattr(journey.nr.data, "dry_run", False)
+    real = run(journey, Configure, ConfigureInput(config=CONFIG))
+
+    assert dry.result.committed is False
+    assert dry.changed is True
+    assert dry.diff == d.diff_output
+    assert real.result.committed is True
+    assert real.result.saved is True
+    assert sent(journey.host) == [
+        *d.load, *d.diff, *d.discard,
+        *d.load, *d.diff, *d.status, *d.commit,
+    ]  # fmt: skip
+
+
+@pytest.mark.parametrize("platform", JOURNEY_PLATFORMS)
+def test_p2_load_diff_commit_separate_runs(journey):
+    d = journey.dialogue
+    run(journey, LoadConfig, LoadConfigInput(config=CONFIG))
+    diff = run(journey, DiffConfig)
+    commit = run(journey, CommitConfig)
+
+    assert diff.result.device_diff == d.diff_output
+    assert diff.result.changed is True
+    assert commit.result.saved is True
+    assert sent(journey.host) == [*d.load, *d.diff, *d.status, *d.commit]
+
+
+@pytest.mark.parametrize("platform", JOURNEY_PLATFORMS)
+def test_p3_commit_with_revert_in_then_confirm(journey):
+    d = journey.dialogue
+    script(journey.host, d.pending)
+    run(journey, LoadConfig, LoadConfigInput(config=CONFIG))
+    commit = run(journey, CommitConfig, CommitConfigInput(revert_in=90))
+    confirm = run(journey, ConfirmCommit)
+    status = run(journey, GetCommitStatus)
+
+    assert commit.result.pending_confirmation is True
+    assert commit.result.saved is False
+    assert confirm.result.saved is True
+    assert status.result.pending_confirmation is False
+    assert sent(journey.host) == [
+        *d.load, *d.status, *d.commit_revert_in,
+        *d.status, *d.confirm,
+        *d.status,
+    ]  # fmt: skip
+
+
+@pytest.mark.parametrize("platform", JOURNEY_PLATFORMS)
+def test_rollback_without_pending_commit(journey):
+    d = journey.dialogue
+    rollback = run(journey, RollbackConfig)
+
+    assert rollback.result.cancelled_pending_commit is False
+    assert sent(journey.host) == [*d.status, *d.rollback]
+
+
+@pytest.mark.parametrize("platform", JOURNEY_PLATFORMS)
+def test_discard_removes_candidate(journey):
+    # SC-003: the candidate session is removed from the device.
+    d = journey.dialogue
+    run(journey, LoadConfig, LoadConfigInput(config=CONFIG))
+    discard = run(journey, DiscardConfig)
+    again = run(journey, DiscardConfig)
+
+    assert discard.result.discarded is True
+    assert again.result.discarded is False
+    assert sent(journey.host) == [*d.load, *d.discard]
+
+
+@pytest.mark.parametrize("platform", ["arista_eos"])
+def test_eos_session_failure_sends_no_line(journey):
+    # Review Focus 5: when `configure session` fails, no line reaches the device.
+    script(journey.host, {f"configure session {EOS_SESSION}": "% Invalid input"})
+
+    result = journey.nr.run_operation(
+        LoadConfig, LoadConfigInput(config=CONFIG), connection="scrapli"
+    ).result()[journey.host][0]
+
+    assert isinstance(result.exception, LoadConfigError)
+    assert sent(journey.host) == [f"configure session {EOS_SESSION}"]

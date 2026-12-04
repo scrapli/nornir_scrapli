@@ -42,14 +42,21 @@ class ScriptedResponse:
 
 
 _lock = threading.Lock()
-_scripts: dict[str, dict[str, str | ScriptedResponse]] = {}
+Response = str | ScriptedResponse
+_scripts: dict[str, dict[str, Response | list[Response]]] = {}
 _sent: defaultdict[str, list[str]] = defaultdict(list)
 
 
-def script(host: str, responses: Mapping[str, str | ScriptedResponse]) -> None:
-    """Set the output to return for each command on the host whose base prompt is `host`."""
+def script(host: str, responses: Mapping[str, Response | list[Response]]) -> None:
+    """Set the output to return for each command on the host whose base prompt is `host`.
+
+    A list gives the responses in the order the command receives them; the last one
+    answers every later time.
+    """
     with _lock:
-        _scripts.setdefault(host, {}).update(responses)
+        _scripts.setdefault(host, {}).update(
+            {line: list(r) if isinstance(r, list) else r for line, r in responses.items()}
+        )
 
 
 def sent(host: str) -> list[str]:
@@ -72,6 +79,8 @@ class ScriptedShell(CMDShell):
         with _lock:
             _sent[self.base_prompt].append(line)
             response = _scripts.get(self.base_prompt, {}).get(line)
+            if isinstance(response, list):
+                response = response.pop(0) if len(response) > 1 else response[0]
         if response is None:
             return super().default(line)
         if isinstance(response, ScriptedResponse):
