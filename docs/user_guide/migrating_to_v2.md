@@ -13,10 +13,27 @@ The first v2 release, `2026.10.3`, lacks the public NETCONF capabilities accesso
 Python 3.10–3.14 is supported on Linux x86_64/aarch64 (glibc or musl) and macOS Apple
 silicon. Windows and Intel macOS have no supported scrapli v2 wheels.
 
-The `scrapli_cfg` connection and all six `cfg_*` tasks are removed. Users needing those
-tasks can stay on `nornir-scrapli>=1,<2`. The separate scrapli_netconf and scrapli_community
+The `scrapli_cfg` connection and all six `cfg_*` tasks are removed. The configuration
+Operations of nornir-operations replace most of them; see
+[Configuration Operations](config_operations.md). Users who need the `cfg_*` tasks
+themselves can stay on `nornir-scrapli>=1,<2`. The separate scrapli_netconf and scrapli_community
 packages are no longer dependencies: NETCONF is included in scrapli, and custom device
 support comes from definition files.
+
+### Replacements for the `cfg_*` tasks
+
+| v1 task | Operation task in v2 |
+| --- | --- |
+| `cfg_load_config` | `load_config` |
+| `cfg_diff_config` | `diff_config` |
+| `cfg_commit_config` | `commit_config` |
+| `cfg_abort_config` | `discard_config` |
+| `cfg_get_config` | `get_config` |
+| `cfg_get_version` | No equivalent |
+
+The Operation tasks need the `operations` extra and are not registered by default. The
+host platform must be the scrapli name, such as `arista_eos`, not the NAPALM name. For
+registration, platform names and limits, see [Configuration Operations](config_operations.md).
 
 ## Inventory extras
 

@@ -4,6 +4,12 @@ This file lists the changes in each nornir_scrapli release, starting with releas
 
 From 1.5.0, the heading of a release that is also published with a calendar version names that version, for example `## 1.5.1 (also published as 2026.10.30) - 2026-10-30`.
 
+## Unreleased
+
+### Added
+
+- Sync and asyncio tasks for the nine configuration Operations of [nornir-operations](https://github.com/nornir-automation/nornir-operations) (`load_config`, `diff_config`, `discard_config`, `commit_config`, `confirm_commit`, `rollback_config`, `get_commit_status`, `configure` and `get_config`) on `arista_eos`, `cisco_iosxe`, `cisco_nxos`, `juniper_junos` and `cisco_iosxr`, with the `operations` extra. See the [configuration Operations guide](https://scrapli.github.io/nornir_scrapli/user_guide/config_operations).
+
 ## 1.5.0 (also published as 2026.11.07) - 2026-11-07
 
 [Full list of commits since 2026.10.13](https://github.com/scrapli/nornir_scrapli/compare/2026.10.13...1.5.0)

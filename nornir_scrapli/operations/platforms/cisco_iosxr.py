@@ -69,9 +69,9 @@ What the pages say, and where this module differs from the plan:
   maximum of 300 seconds (5 minutes)" (all four references). NAPALM pyIOSXR applies the
   same range. The range is not used, because `commit confirmed` is not sent (above); the
   plan had given 30 to 65535 seconds.
-- Keyword order: the syntax line lists the keywords in alphabetical order ("commit
+- Keyword order: the syntax line lists the keywords in alphabetical order (`commit
   [best-effort] [comment line] [confirmed [seconds | minutes minutes]] [force] [label line]
-  [replace]"). No example combines them. `comment` takes a `line`, which is assumed to take
+  [replace]`). No example combines them. `comment` takes a `line`, which is assumed to take
   the rest of the command, so it is sent last: not verified.
 - `comment`: no page found says which characters the comment may hold. A message with a
   line break would send a second command, and `?` asks the CLI for help, so these raise
