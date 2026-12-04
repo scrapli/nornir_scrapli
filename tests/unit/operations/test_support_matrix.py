@@ -24,7 +24,7 @@ from nornir_operations.exceptions import NoPendingCommit, UnsupportedInput
 from nornir_operations.getters import GetConfigInput
 
 from nornir_scrapli.operations import rules
-from nornir_scrapli.operations._io import Reply
+from nornir_scrapli.operations._io import Reply, Send
 from nornir_scrapli.operations.platforms import PLATFORMS
 from nornir_scrapli.operations.state import OperationState
 from tests.unit.operations.scripted import drive
@@ -177,6 +177,11 @@ PENDING: Mapping[str, Script] = {
 }
 
 
+def _commands(sent: List[Any]) -> List[str]:
+    """Return the text of the commands sent; an `EnterMode` step sends none of its own."""
+    return [step.input_ for step in sent if isinstance(step, Send)]
+
+
 class ScriptedReplies:
     """Mapping for `drive` that answers a command with the first pattern that matches it."""
 
@@ -206,7 +211,7 @@ def _run(platform_name: str, case: Case) -> Tuple[Any, List[str]]:
     rule: Callable[..., Any] = getattr(rules, rule_name)
     args = (state, platform, params) + ((False,) if rule_name == "configure" else ())
     output, sent = drive(rule(*args), replies)
-    return output, [send.input_ for send in sent]
+    return output, _commands(sent)
 
 
 STARTUP_COPY = "copy running-config startup-config"
@@ -397,7 +402,7 @@ def _load_then_diff(platform_name: str, load: LoadConfigInput) -> Tuple[Any, Lis
     state = OperationState()
     drive(rules.load_config(state, platform, load), replies)
     output, sent = drive(rules.diff_config(state, platform, DiffConfigInput()), replies)
-    return output, [send.input_ for send in sent]
+    return output, _commands(sent)
 
 
 @pytest.mark.parametrize("platform_name", sorted(PLATFORMS))

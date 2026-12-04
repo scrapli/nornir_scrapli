@@ -20,10 +20,12 @@ Mode handling:
   command is sent in mode `configuration`, and operational commands get the prefix `run `.
   `exit configuration-mode` is sent only after `rollback 0` or a commit.
 - scrapli checks the prompt only when the requested mode differs from the mode it last
-  entered (checked on FakeNOS). `exit configuration-mode` is sent with mode
-  `configuration`, and no method asks for `configuration` again right after it, so scrapli
-  reads the exec prompt at the next request and does not send `configure` twice or send a
-  command in the wrong mode.
+  recorded (checked on FakeNOS). `exit configuration-mode` is sent with mode
+  `configuration`, so scrapli still records `configuration` after it. Each
+  `exit configuration-mode` whose reply is not flagged as failed is therefore followed by
+  an `EnterMode` of `exec`: scrapli reads the exec prompt and records `exec`, so a later
+  command of mode `configuration` on the same connection, such as the `send_configs`
+  task, makes scrapli send `configure` again.
 
 Error text: Junos prints errors that the scrapli failure indicators do not include, for
 example `error: commit failed: ...` and `load complete (1 errors)`. Where the result of a
@@ -101,7 +103,7 @@ What the pages say about the commit:
 import re
 from typing import Literal, Optional, Tuple
 
-from nornir_scrapli.operations._io import Reply, Send, Steps
+from nornir_scrapli.operations._io import LONG_TIMEOUT_NS, EnterMode, Reply, Send, Steps
 from nornir_scrapli.operations.platforms.base import DeviceRejected, PendingCommit
 from nornir_scrapli.operations.state import Candidate
 
@@ -203,6 +205,25 @@ def _message_problem(message: str) -> Optional[str]:
     return None
 
 
+def _commit(command: str) -> Send:
+    return Send(command, CONFIGURATION, timeout_ns=LONG_TIMEOUT_NS)
+
+
+def _leave_configuration() -> Steps[None]:
+    """Leave configuration mode and make scrapli record the exec mode.
+
+    When the reply of `exit configuration-mode` is flagged as failed, the device may still
+    be in configuration mode, so no `EnterMode` follows: entering exec would send
+    `exit configuration-mode` again.
+
+    Yields:
+        Commands for the device; the reply of `exit configuration-mode` is not checked.
+    """
+    reply = yield Send(EXIT_CONFIGURATION, CONFIGURATION)
+    if not reply.failed:
+        yield EnterMode(EXEC)
+
+
 def _commit_command(message: Optional[str], revert_in: Optional[int]) -> str:
     """Return the `commit` command.
 
@@ -275,7 +296,7 @@ class JuniperJunos:
             _done((yield Send(_load_command(candidate), CONFIGURATION)), LOAD_DONE)
         except Exception:
             yield Send("rollback 0", CONFIGURATION)
-            yield Send(EXIT_CONFIGURATION, CONFIGURATION)
+            yield from _leave_configuration()
             raise
 
     def diff(self, candidate: Candidate) -> Steps[Tuple[str, bool]]:
@@ -308,7 +329,7 @@ class JuniperJunos:
             Commands for the device.
         """
         _status((yield Send("rollback 0", CONFIGURATION)))
-        yield Send(EXIT_CONFIGURATION, CONFIGURATION)
+        yield from _leave_configuration()
         yield self._delete_candidate()
 
     def commit(
@@ -330,21 +351,21 @@ class JuniperJunos:
             revert_in: Seconds after which the device reverts the commit unless confirmed.
             save: Ignored: a Junos commit persists.
 
-        Raises `DeviceRejected` when the message cannot be quoted, or when the device rejects
-        the commit.
+        Raises `DeviceRejected` when the device rejects the commit, and `ValueError` before
+        any command when `message_problem` refuses the message.
 
         Yields:
             Commands for the device.
         """
+        command = _commit_command(message, revert_in)
         try:
-            command = _commit_command(message, revert_in)
-            _done((yield Send(command, CONFIGURATION)), COMMIT_DONE)
+            _done((yield _commit(command)), COMMIT_DONE)
         except Exception:
             yield Send("rollback 0", CONFIGURATION)
-            yield Send(EXIT_CONFIGURATION, CONFIGURATION)
+            yield from _leave_configuration()
             yield self._delete_candidate()
             raise
-        yield Send(EXIT_CONFIGURATION, CONFIGURATION)
+        yield from _leave_configuration()
         yield self._delete_candidate()
 
     def pending_commit(self, candidate: Optional[Candidate]) -> Steps[Optional[PendingCommit]]:
@@ -382,8 +403,8 @@ class JuniperJunos:
         Yields:
             Commands for the device.
         """
-        _done((yield Send("commit", CONFIGURATION)), COMMIT_DONE)
-        yield Send(EXIT_CONFIGURATION, CONFIGURATION)
+        _done((yield _commit("commit")), COMMIT_DONE)
+        yield from _leave_configuration()
 
     def cancel_pending(self, pending: PendingCommit) -> Steps[None]:
         """Cancel the commit by loading and committing the configuration before it.
@@ -409,12 +430,12 @@ class JuniperJunos:
         """
         try:
             _done((yield Send("rollback 1", CONFIGURATION)), LOAD_DONE)
-            _done((yield Send("commit", CONFIGURATION)), COMMIT_DONE)
+            _done((yield _commit("commit")), COMMIT_DONE)
         except Exception:
             yield Send("rollback 0", CONFIGURATION)
-            yield Send(EXIT_CONFIGURATION, CONFIGURATION)
+            yield from _leave_configuration()
             raise
-        yield Send(EXIT_CONFIGURATION, CONFIGURATION)
+        yield from _leave_configuration()
 
     def save_startup(self) -> Steps[None]:
         """Do nothing: Junos has no startup configuration.

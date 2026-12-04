@@ -47,7 +47,7 @@ not verified either. `revert_in_problem` follows NAPALM `CISCO_TIMER_MIN` and
 import re
 from typing import Literal, Optional, Tuple
 
-from nornir_scrapli.operations._io import Reply, Send, Steps
+from nornir_scrapli.operations._io import LONG_TIMEOUT_NS, Reply, Send, Steps
 from nornir_scrapli.operations.platforms._tcl import write_file_steps
 from nornir_scrapli.operations.platforms.base import (
     DeviceRejected,
@@ -123,13 +123,19 @@ def _replaced(reply: Reply) -> str:
     return reply.text
 
 
-def _copy(source: str, destination: str) -> Send:
+def _copy(source: str, destination: str, timeout_ns: Optional[int] = None) -> Send:
     return Send(
         f"copy {source} {destination}",
         PRIVILEGED_EXEC,
         prompt_pattern=DESTINATION_PROMPT,
         response="",
+        timeout_ns=timeout_ns,
     )
+
+
+def _replace(path: str) -> Send:
+    command = f"configure replace {path} force"
+    return Send(command, PRIVILEGED_EXEC, timeout_ns=LONG_TIMEOUT_NS)
 
 
 def _merge_changes(output: str) -> bool:
@@ -262,18 +268,20 @@ class CiscoIosxe:
                 if minutes is not None:
                     command += f" revert timer {minutes}"
                 applying = True
-                _replaced((yield Send(command, PRIVILEGED_EXEC)))
+                _replaced((yield Send(command, PRIVILEGED_EXEC, timeout_ns=LONG_TIMEOUT_NS)))
             else:
                 if minutes is not None:
                     timer = f"configure terminal revert timer {minutes}"
                     reply = yield Send(timer, PRIVILEGED_EXEC)
-                    yield Send("end")
+                    # scrapli recorded privileged_exec for the timer command, which it sent
+                    # as input, so `end` gets no mode change and leaves configuration mode.
+                    yield Send("end", PRIVILEGED_EXEC)
                     _status(reply)
                 applying = True
-                _status((yield _copy(CANDIDATE_FILE, "running-config")))
+                _status((yield _copy(CANDIDATE_FILE, "running-config", LONG_TIMEOUT_NS)))
         except Exception:
             if applying:
-                yield Send(f"configure replace {ROLLBACK_FILE} force", PRIVILEGED_EXEC)
+                yield _replace(ROLLBACK_FILE)
             yield self._delete_candidate()
             raise
         yield self._delete_candidate()
@@ -344,7 +352,7 @@ class CiscoIosxe:
         if "%Error" in reply.text or "No such file" in reply.text:
             raise RollbackUnavailable(reply.text)
         _status(reply)
-        _replaced((yield Send(f"configure replace {ROLLBACK_FILE} force", PRIVILEGED_EXEC)))
+        _replaced((yield _replace(ROLLBACK_FILE)))
 
     def save_startup(self) -> Steps[None]:
         """Copy running to startup.
@@ -352,7 +360,7 @@ class CiscoIosxe:
         Yields:
             Commands for the device.
         """
-        _status((yield _copy("running-config", "startup-config")))
+        _status((yield _copy("running-config", "startup-config", LONG_TIMEOUT_NS)))
 
     def read_config(
         self,

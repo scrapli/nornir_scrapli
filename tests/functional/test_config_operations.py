@@ -22,11 +22,11 @@ from nornir_operations.config import (
 from nornir_operations.exceptions import LoadConfigError, UnsupportedInput
 
 from functional.config_script import ScriptedResponse, script, sent
-from functional.constants import expected_default_prompt
+from functional.constants import CONFIG_LINES, expected_default_prompt
 from nornir.core.operations import OperationRegistry
 from nornir_scrapli.operations import tasks
 from nornir_scrapli.operations.platforms import arista_eos
-from nornir_scrapli.tasks import send_command
+from nornir_scrapli.tasks import send_command, send_configs
 
 OPERATION_NAMES = [
     "load_config",
@@ -110,6 +110,29 @@ def test_scrapli_enters_and_leaves_modes_through_the_static_entries(
     cli.enter_mode(default_mode)
 
     assert sent(host_name) == ([enter] if leave is None else [enter, leave])
+
+
+@pytest.mark.parametrize("platform", ["arista_eos"])
+def test_empty_mode_requests_the_default_mode_not_the_current_one(config_nornir, platform):
+    # scrapli records the mode that a command requests and reads the prompt only when the
+    # next command requests another mode. An empty mode requests privileged_exec.
+    host_name = next(iter(config_nornir.inventory.hosts))
+    cli = config_nornir.inventory.hosts[host_name].get_connection("scrapli", config_nornir.config)
+    script(host_name, {"hostname a": "", "hostname b": "", "hostname c": ""})
+
+    # (A) After a command sent in `configuration`, an empty mode leaves configuration first.
+    cli.send_input("hostname a", requested_mode="configuration")
+    cli.send_input("hostname b", requested_mode="")
+    assert sent(host_name) == ["configure terminal", "hostname a", "end", "hostname b"]
+
+    # (B) After `configure session` sent as input in privileged_exec, scrapli still records
+    # privileged_exec, so an empty mode sends no `end` and the line reaches the session.
+    script(host_name, {f"configure session {EOS_SESSION} abort": ""})
+    cli.send_input(f"configure session {EOS_SESSION}", requested_mode="privileged_exec")
+    cli.send_input("hostname c", requested_mode="")
+    assert cli.get_prompt().result == f"{host_name}(config-s-nornir)#"
+    cli.send_input("end", requested_mode="privileged_exec")
+    assert sent(host_name)[4:] == [f"configure session {EOS_SESSION}", "hostname c", "end"]
 
 
 # Journeys of the configuration Operations. Each platform describes its device dialogue in
@@ -616,3 +639,77 @@ def test_eos_session_failure_sends_no_line(journey):
 
     assert isinstance(result.exception, LoadConfigError)
     assert sent(journey.host) == [f"configure session {EOS_SESSION}"]
+
+
+@pytest.mark.parametrize("platform", ["arista_eos"])
+def test_eos_line_failure_aborts_inside_the_session_then_removes_it(journey):
+    # `abort` leaves the session from inside it; `configure session <name> abort` then runs
+    # in privileged exec.
+    script(
+        journey.host,
+        {
+            CONFIG_LINES_SENT[1]: "% Invalid input",
+            "abort": ScriptedResponse("", new_prompt="{base_prompt}#"),
+        },
+    )
+    cli = journey.nr.inventory.hosts[journey.host].get_connection("scrapli", journey.nr.config)
+
+    result = journey.nr.run_operation(
+        LoadConfig, LoadConfigInput(config=CONFIG), connection="scrapli"
+    ).result()[journey.host][0]
+
+    assert isinstance(result.exception, LoadConfigError)
+    assert sent(journey.host) == [
+        f"configure session {EOS_SESSION}",
+        *CONFIG_LINES_SENT,
+        "abort",
+        f"configure session {EOS_SESSION} abort",
+    ]
+    assert cli.get_prompt().result == f"{journey.host}#"
+
+
+# The command that scrapli sends to enter configuration mode on each platform.
+ENTER_CONFIGURATION = {"juniper_junos": "configure", "cisco_iosxr": "configure terminal"}
+
+
+@pytest.mark.parametrize("platform", list(ENTER_CONFIGURATION))
+@pytest.mark.parametrize("dry_run", [True, False], ids=["discard", "commit"])
+def test_send_configs_enters_configuration_again_after_an_operation(
+    journey, monkeypatch, platform, dry_run
+):
+    # `configure` ends with `exit configuration-mode` (Junos) or `abort` (IOS-XR), which
+    # scrapli does not see as a mode change. The tasks then make scrapli read the prompt, so
+    # a later `send_configs` on the same connection enters configuration mode again instead
+    # of sending its lines at the exec prompt.
+    d = journey.dialogue
+    monkeypatch.setattr(journey.nr.data, "dry_run", dry_run)
+    run(journey, Configure, ConfigureInput(config=CONFIG))
+    monkeypatch.setattr(journey.nr.data, "dry_run", False)
+    operation = sent(journey.host)
+
+    result = journey.nr.run(task=send_configs, configs=list(CONFIG_LINES))
+
+    assert not result.failed, result[journey.host][0].exception
+    after = d.discard if dry_run else [*d.loaded_status, *d.commit]
+    assert operation == [*d.load, *d.diff, *after]
+    assert sent(journey.host)[len(operation) :] == [
+        ENTER_CONFIGURATION[platform],
+        *CONFIG_LINES,
+    ]
+
+
+@pytest.mark.parametrize("platform", ["juniper_junos"])
+def test_send_configs_enters_configuration_again_after_a_junos_rollback(journey):
+    # `rollback_config` ends with `exit configuration-mode` and sends nothing after it, so
+    # without the tasks making scrapli read the prompt, the `send_configs` lines would be
+    # sent at the exec prompt. (`configure` sends `file delete` in exec after the exit,
+    # which already makes scrapli read the prompt.)
+    d = journey.dialogue
+    run(journey, RollbackConfig)
+    operation = sent(journey.host)
+
+    result = journey.nr.run(task=send_configs, configs=list(CONFIG_LINES))
+
+    assert not result.failed, result[journey.host][0].exception
+    assert operation == [*d.status, *d.rollback]
+    assert sent(journey.host)[len(operation) :] == ["configure", *CONFIG_LINES]

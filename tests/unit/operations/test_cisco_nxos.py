@@ -1,6 +1,6 @@
 import pytest
 
-from nornir_scrapli.operations._io import Reply
+from nornir_scrapli.operations._io import LONG_TIMEOUT_NS, Reply
 from nornir_scrapli.operations.platforms import PLATFORMS
 from nornir_scrapli.operations.platforms.base import DeviceRejected, RollbackUnavailable
 from nornir_scrapli.operations.platforms.cisco_nxos import CiscoNxos
@@ -494,3 +494,18 @@ def test_clean_removes_header_checkpoint_and_blank_lines(nxos):
 
 def test_message_problem_is_none_because_the_rules_refuse_every_message():
     assert PLATFORMS["cisco_nxos"].message_problem("CHG-1") is None
+
+
+def test_long_commands_use_the_long_timeout(nxos):
+    _, replace = drive(nxos.commit(loaded(replace=True), None, None, True), REPLIES)
+    _, merge = drive(nxos.commit(loaded(), None, None, False), REPLIES)
+    _, restore = drive_until_error(
+        nxos.commit(loaded(), None, None, False), {**REPLIES, MERGE: Reply("% Error", True)}
+    )
+    _, rollback = drive(nxos.rollback(), REPLIES)
+    _, save = drive(nxos.save_startup(), REPLIES)
+    sent = [*replace, *merge, *restore, *rollback, *save]
+
+    long = {s.input_ for s in sent if s.timeout_ns == LONG_TIMEOUT_NS}
+    assert long == {CHECKPOINT, REPLACE, MERGE, RESTORE, SAVE}
+    assert all(s.timeout_ns is None for s in sent if s.input_ not in long)

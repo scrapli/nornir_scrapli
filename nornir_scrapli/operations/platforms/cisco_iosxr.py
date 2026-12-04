@@ -37,11 +37,16 @@ Mode handling:
   that question, so the run would wait until its timeout. While a candidate is loaded,
   every command is sent in mode `configuration`: `show` commands run there as they are.
 - scrapli reads the prompt only when the requested mode differs from the mode it last
-  entered (checked on FakeNOS). `abort` is sent with mode `configuration`, so scrapli
-  still records `configuration` after it. `load` therefore sends `configure
-  terminal` itself in mode `privileged_exec`: scrapli reads the prompt, and the lines that
-  follow in mode `configuration` make it read the prompt again. Without this, a load after
-  a discard or a commit would send the lines in privileged exec.
+  recorded (checked on FakeNOS). `abort` is sent with mode `configuration`, so scrapli
+  still records `configuration` after it. Each `abort` whose reply is not flagged as
+  failed is therefore followed by an `EnterMode` of `privileged_exec`: scrapli reads the
+  prompt and records `privileged_exec`, so a later command of mode `configuration` on the
+  same connection, such as the `send_configs` task, makes scrapli send `configure
+  terminal` again. After a failed `abort` the device may still hold uncommitted changes,
+  and entering privileged exec would send `end`, which asks a question.
+- `load` sends `configure terminal` itself in mode `privileged_exec`, then the lines in
+  mode `configuration`: scrapli reads the prompt before the first line and sends no mode
+  change.
 
 Error text: scrapli flags `% Invalid input detected`, `% Incomplete command` and
 `% Ambiguous command`, but not `% Failed to commit` (Review Focus 4). A commit fails when
@@ -110,7 +115,7 @@ What the pages say, and where this module differs from the plan:
 import re
 from typing import List, Literal, Optional, Tuple
 
-from nornir_scrapli.operations._io import Reply, Send, Steps
+from nornir_scrapli.operations._io import LONG_TIMEOUT_NS, EnterMode, Reply, Send, Steps
 from nornir_scrapli.operations.platforms.base import DeviceRejected, PendingCommit
 from nornir_scrapli.operations.state import Candidate
 
@@ -203,6 +208,21 @@ def _message_problem(message: str) -> Optional[str]:
     return None
 
 
+def _abort() -> Steps[Reply]:
+    """Send `abort`, then make scrapli record privileged exec unless the reply failed.
+
+    Yields:
+        Commands for the device.
+
+    Returns:
+        The reply of `abort`.
+    """
+    reply = yield Send("abort", CONFIGURATION)
+    if not reply.failed:
+        yield EnterMode(PRIVILEGED_EXEC)
+    return reply
+
+
 def _commit_command(replace: bool, message: Optional[str]) -> str:
     """Return the `commit` command.
 
@@ -281,7 +301,7 @@ class CiscoIosxr:
                 if reply.failed:
                     raise DeviceRejected(reply.text)
         except Exception:
-            yield Send("abort", CONFIGURATION)
+            yield from _abort()
             raise
 
     def diff(self, candidate: Candidate) -> Steps[Tuple[str, bool]]:
@@ -316,7 +336,7 @@ class CiscoIosxr:
         Raises:
             DeviceRejected: scrapli flagged the reply.
         """
-        reply = yield Send("abort", CONFIGURATION)
+        reply = yield from _abort()
         if reply.failed:
             raise DeviceRejected(reply.text)
 
@@ -331,8 +351,8 @@ class CiscoIosxr:
 
         When the commit fails, the output of `show configuration failed` becomes the device
         output, and `abort` removes the uncommitted changes, ignoring its reply. When the
-        message cannot be sent or the connection fails, `abort` runs and the error is
-        raised.
+        connection fails, `abort` runs and the error is raised. A message that
+        `message_problem` refuses raises `ValueError` before any command.
 
         Args:
             candidate: Loaded candidate.
@@ -344,22 +364,28 @@ class CiscoIosxr:
             Commands for the device.
 
         Raises:
-            DeviceRejected: The message cannot be sent, or the device rejected the commit.
+            DeviceRejected: The device rejected the commit.
         """
+        command = _commit_command(candidate.replace, message)
         try:
-            command = _commit_command(candidate.replace, message)
             if candidate.replace:
-                send = Send(command, CONFIGURATION, REPLACE_PROMPT, REPLACE_ANSWER)
+                send = Send(
+                    command,
+                    CONFIGURATION,
+                    REPLACE_PROMPT,
+                    REPLACE_ANSWER,
+                    timeout_ns=LONG_TIMEOUT_NS,
+                )
             else:
-                send = Send(command, CONFIGURATION)
+                send = Send(command, CONFIGURATION, timeout_ns=LONG_TIMEOUT_NS)
             reply = yield send
             if reply.failed or COMMIT_FAILED in reply.text:
                 details = yield Send(SHOW_FAILED, CONFIGURATION)
                 raise DeviceRejected(details.text if details.text.strip() else reply.text)
         except Exception:
-            yield Send("abort", CONFIGURATION)
+            yield from _abort()
             raise
-        yield Send("abort", CONFIGURATION)
+        yield from _abort()
 
     def pending_commit(self, candidate: Optional[Candidate]) -> Steps[Optional[PendingCommit]]:
         """Return `None`: commits that wait for confirmation are not supported.
@@ -416,7 +442,8 @@ class CiscoIosxr:
             DeviceRejected: scrapli flagged the reply, or the output does not contain
                 `Configuration successfully rolled back`.
         """
-        reply = yield Send("rollback configuration last 1", PRIVILEGED_EXEC)
+        command = "rollback configuration last 1"
+        reply = yield Send(command, PRIVILEGED_EXEC, timeout_ns=LONG_TIMEOUT_NS)
         if reply.failed or ROLLBACK_DONE not in reply.text:
             raise DeviceRejected(reply.text)
 

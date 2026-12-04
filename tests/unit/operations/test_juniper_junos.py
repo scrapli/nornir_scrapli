@@ -1,6 +1,6 @@
 import pytest
 
-from nornir_scrapli.operations._io import Reply
+from nornir_scrapli.operations._io import LONG_TIMEOUT_NS, EnterMode, Reply
 from nornir_scrapli.operations.platforms import PLATFORMS
 from nornir_scrapli.operations.platforms.base import DeviceRejected, PendingCommit
 from nornir_scrapli.operations.platforms.juniper_junos import JuniperJunos
@@ -34,8 +34,12 @@ def loaded(replace=False, config="set system host-name r2\n"):
     return Candidate(config=config, replace=replace)
 
 
+# How `commands` shows an `EnterMode` step, which sends no command of its own.
+ENTER = "<enter mode>"
+
+
 def commands(sent):
-    return [(s.input_, s.mode) for s in sent]
+    return [(ENTER if isinstance(s, EnterMode) else s.input_, s.mode) for s in sent]
 
 
 def test_platform_is_registered_with_its_attributes():
@@ -145,7 +149,12 @@ def test_load_failure_rolls_back_exits_and_raises(junos, reply):
 
     assert isinstance(error, DeviceRejected)
     assert error.device_output == reply.text
-    assert commands(sent[-3:]) == [(f"load set {CAND}", CONF), ("rollback 0", CONF), (EXIT, CONF)]
+    assert commands(sent[-4:]) == [
+        (f"load set {CAND}", CONF),
+        ("rollback 0", CONF),
+        (EXIT, CONF),
+        (ENTER, EXEC),
+    ]
 
 
 def test_load_cleanup_replies_are_ignored(junos):
@@ -168,8 +177,9 @@ def test_load_transport_error_rolls_back_and_reraises(junos):
 
     rollback = steps.throw(TimeoutError("timed out"))
     leave = steps.send(Reply("", False))
+    enter = steps.send(Reply("", False))
 
-    assert (rollback.input_, leave.input_) == ("rollback 0", EXIT)
+    assert (rollback.input_, leave.input_, enter) == ("rollback 0", EXIT, EnterMode(EXEC))
     with pytest.raises(TimeoutError):
         steps.send(Reply("", False))
 
@@ -209,7 +219,7 @@ def test_diff_failure_raises(junos, reply):
 def test_discard_rolls_back_exits_and_deletes_file(junos):
     _, sent = drive(junos.discard(loaded()), {"rollback 0": LOADED})
 
-    assert commands(sent) == [("rollback 0", CONF), (EXIT, CONF), (DELETE, EXEC)]
+    assert commands(sent) == [("rollback 0", CONF), (EXIT, CONF), (ENTER, EXEC), (DELETE, EXEC)]
 
 
 def test_discard_rollback_failure_raises_in_configuration_mode(junos):
@@ -241,7 +251,7 @@ def test_discard_ignores_exit_and_delete_replies_after_rollback(junos):
 def test_commit_commits_exits_and_deletes_file(junos):
     _, sent = drive(junos.commit(loaded(), None, None, True), {"commit": COMMITTED})
 
-    assert commands(sent) == [("commit", CONF), (EXIT, CONF), (DELETE, EXEC)]
+    assert commands(sent) == [("commit", CONF), (EXIT, CONF), (ENTER, EXEC), (DELETE, EXEC)]
 
 
 def test_commit_with_revert_in_and_message(junos):
@@ -253,7 +263,7 @@ def test_commit_with_revert_in_and_message(junos):
 
     _, sent = drive(junos.commit(loaded(), "change NTP", 120, False), {command: output})
 
-    assert commands(sent) == [(command, CONF), (EXIT, CONF), (DELETE, EXEC)]
+    assert commands(sent) == [(command, CONF), (EXIT, CONF), (ENTER, EXEC), (DELETE, EXEC)]
 
 
 @pytest.mark.parametrize(
@@ -275,6 +285,7 @@ def test_commit_failure_rolls_back_exits_deletes_and_raises(junos, reply):
         ("commit", CONF),
         ("rollback 0", CONF),
         (EXIT, CONF),
+        (ENTER, EXEC),
         (DELETE, EXEC),
     ]
 
@@ -373,7 +384,7 @@ def test_pending_commit_unreadable_output_raises(junos, reply):
 def test_confirm_commits_and_exits(junos):
     _, sent = drive(junos.confirm(PendingCommit()), {"commit": COMMITTED})
 
-    assert commands(sent) == [("commit", CONF), (EXIT, CONF)]
+    assert commands(sent) == [("commit", CONF), (EXIT, CONF), (ENTER, EXEC)]
 
 
 @pytest.mark.parametrize(
@@ -390,7 +401,12 @@ def test_cancel_and_rollback_load_rollback_1_and_commit(junos, method):
 
     _, sent = drive(getattr(junos, method)(*args), {"rollback 1": LOADED, "commit": COMMITTED})
 
-    assert commands(sent) == [("rollback 1", CONF), ("commit", CONF), (EXIT, CONF)]
+    assert commands(sent) == [
+        ("rollback 1", CONF),
+        ("commit", CONF),
+        (EXIT, CONF),
+        (ENTER, EXEC),
+    ]
 
 
 @pytest.mark.parametrize("method", ["cancel_pending", "rollback"])
@@ -409,7 +425,7 @@ def test_cancel_and_rollback_failure_restores_candidate_and_raises(junos, method
     error, sent = drive_until_error(getattr(junos, method)(*args), replies)
 
     assert isinstance(error, DeviceRejected)
-    assert [s.input_ for s in sent[-2:]] == ["rollback 0", EXIT]
+    assert commands(sent[-3:]) == [("rollback 0", CONF), (EXIT, CONF), (ENTER, EXEC)]
 
 
 def test_save_startup_sends_nothing(junos):
@@ -451,7 +467,7 @@ def test_reads_stay_in_configuration_mode(junos):
     sent += drive(junos.pending_commit(candidate), default=Reply(PENDING, False))[1]
 
     assert all(s.mode == CONF for s in sent)
-    assert EXIT not in [s.input_ for s in sent]
+    assert EXIT not in [command for command, _ in commands(sent)]
 
 
 @pytest.mark.parametrize(
@@ -503,3 +519,24 @@ def test_clean_removes_header_edit_lines_and_blank_lines(junos):
     )
 
     assert junos.clean(config) == "system {\n    host-name r1;\n}"
+
+
+def test_exit_with_a_failed_reply_is_not_followed_by_enter_mode(junos):
+    # Entering exec would send `exit configuration-mode` again while the device may still be
+    # in configuration mode.
+    _, sent = drive(junos.discard(loaded()), {EXIT: Reply("error: something", True)})
+
+    assert commands(sent) == [("rollback 0", CONF), (EXIT, CONF), (DELETE, EXEC)]
+
+
+def test_commits_use_the_long_timeout(junos):
+    _, commit = drive(
+        junos.commit(loaded(), "x", 120, False), {'commit confirmed 2 comment "x"': COMMITTED}
+    )
+    _, confirm = drive(junos.confirm(PendingCommit()), {"commit": COMMITTED})
+    _, rollback = drive(junos.rollback(), {"rollback 1": LOADED, "commit": COMMITTED})
+    sent = [s for s in (*commit, *confirm, *rollback) if not isinstance(s, EnterMode)]
+
+    long = [s.input_ for s in sent if s.timeout_ns == LONG_TIMEOUT_NS]
+    assert long == ['commit confirmed 2 comment "x"', "commit", "commit"]
+    assert all(s.timeout_ns is None for s in sent if not s.input_.startswith("commit"))

@@ -6,8 +6,12 @@ copies running to a rollback file on flash before it commits the session, and
 
 The scrapli `arista_eos` definition has no mode for configuration sessions: the session
 prompt `host(config-s-<name>)#` matches its `configuration` mode, and requesting that mode
-from privileged exec sends `configure terminal`. So the configuration lines are sent in
-the current mode, and only once the reply to `configure session` shows no error.
+from privileged exec sends `configure terminal`. scrapli records the mode that a command
+requests and reads the prompt only when a command requests a different mode. So
+`configure session` and the lines that follow it, up to `end`, are all sent with mode
+`privileged_exec`: scrapli still records `privileged_exec` after `configure session`, and
+sends no mode change. The lines are sent only once the reply to `configure session` shows
+no error.
 
 Vendor documentation of each command. Arista's documentation site (arista.com/en/um-eos)
 refused automated reading on 2026-12-04 (HTTP 406 and a page that needs a browser), so no
@@ -38,7 +42,7 @@ import re
 import uuid
 from typing import List, Literal, Optional, Tuple
 
-from nornir_scrapli.operations._io import Reply, Send, Steps
+from nornir_scrapli.operations._io import LONG_TIMEOUT_NS, Reply, Send, Steps
 from nornir_scrapli.operations.platforms.base import (
     DeviceRejected,
     PendingCommit,
@@ -200,19 +204,26 @@ class AristaEos:
             Commands for the device.
 
         Raises:
-            DeviceRejected: The device did not open the session or rejected a line.
+            DeviceRejected: The device did not open the session or rejected a line. When a
+                line is rejected, the session is aborted first.
         """
         session = new_session_name()
         reply = yield Send(f"configure session {session}", PRIVILEGED_EXEC)
         if not _session_entered(reply):
             raise DeviceRejected(reply.text)
+        # scrapli recorded `privileged_exec` for `configure session`, which it sent as
+        # input, so the lines sent with that mode get no mode change and reach the session.
         try:
             if candidate.replace:
-                yield from _checked(Send("rollback clean-config"))
+                yield from _checked(Send("rollback clean-config", PRIVILEGED_EXEC))
             for line in _config_lines(candidate.config):
-                yield from _checked(Send(line))
-            yield from _checked(Send("end"))
+                yield from _checked(Send(line, PRIVILEGED_EXEC))
+            yield from _checked(Send("end", PRIVILEGED_EXEC))
         except Exception:
+            # `abort` leaves the session from inside it. `configure session <name> abort`
+            # then removes the session if the device was already back in privileged exec.
+            # Both replies are ignored.
+            yield Send("abort", PRIVILEGED_EXEC)
             yield Send(f"configure session {session} abort", PRIVILEGED_EXEC)
             raise
         candidate.session = session
@@ -272,7 +283,7 @@ class AristaEos:
             command += f" timer {_timer(revert_in)}"
         try:
             yield from _checked(Send(f"copy running-config {ROLLBACK_FILE}", PRIVILEGED_EXEC))
-            yield from _checked(Send(command, PRIVILEGED_EXEC))
+            yield from _checked(Send(command, PRIVILEGED_EXEC, timeout_ns=LONG_TIMEOUT_NS))
         except Exception:
             yield Send(f"configure session {session} abort", PRIVILEGED_EXEC)
             raise
@@ -305,7 +316,8 @@ class AristaEos:
         Yields:
             Commands for the device.
         """
-        yield from _checked(Send(f"configure session {pending.session} commit", PRIVILEGED_EXEC))
+        command = f"configure session {pending.session} commit"
+        yield from _checked(Send(command, PRIVILEGED_EXEC, timeout_ns=LONG_TIMEOUT_NS))
 
     def cancel_pending(self, pending: PendingCommit) -> Steps[None]:
         """Abort the session whose commit timer runs, which reverts its commit.
@@ -333,7 +345,8 @@ class AristaEos:
             raise RollbackUnavailable(reply.text)
         if reply.failed:
             raise DeviceRejected(reply.text)
-        yield from _checked(Send(f"configure replace {ROLLBACK_FILE}", PRIVILEGED_EXEC))
+        command = f"configure replace {ROLLBACK_FILE}"
+        yield from _checked(Send(command, PRIVILEGED_EXEC, timeout_ns=LONG_TIMEOUT_NS))
 
     def save_startup(self) -> Steps[None]:
         """Copy running to startup.
@@ -341,7 +354,8 @@ class AristaEos:
         Yields:
             Commands for the device.
         """
-        yield from _checked(Send("copy running-config startup-config", PRIVILEGED_EXEC))
+        command = "copy running-config startup-config"
+        yield from _checked(Send(command, PRIVILEGED_EXEC, timeout_ns=LONG_TIMEOUT_NS))
 
     def read_config(
         self,

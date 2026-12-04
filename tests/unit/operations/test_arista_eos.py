@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from nornir_scrapli.operations._io import Reply
+from nornir_scrapli.operations._io import LONG_TIMEOUT_NS, Reply
 from nornir_scrapli.operations.platforms import PLATFORMS, arista_eos
 from nornir_scrapli.operations.platforms.arista_eos import AristaEos, new_session_name
 from nornir_scrapli.operations.platforms.base import (
@@ -61,10 +61,10 @@ def test_load_merge_opens_session_sends_lines_and_ends(eos, fixed_session):
 
     assert commands(sent) == [
         (f"configure session {SESSION}", PRIV),
-        ("hostname r2", ""),
-        ("interface Ethernet1", ""),
-        ("   description x", ""),
-        ("end", ""),
+        ("hostname r2", PRIV),
+        ("interface Ethernet1", PRIV),
+        ("   description x", PRIV),
+        ("end", PRIV),
     ]
     assert candidate.session == SESSION
 
@@ -76,9 +76,9 @@ def test_load_replace_starts_from_clean_config(eos, fixed_session):
 
     assert commands(sent) == [
         (f"configure session {SESSION}", PRIV),
-        ("rollback clean-config", ""),
-        ("hostname r2", ""),
-        ("end", ""),
+        ("rollback clean-config", PRIV),
+        ("hostname r2", PRIV),
+        ("end", PRIV),
     ]
 
 
@@ -130,8 +130,11 @@ def test_load_line_failure_aborts_session(eos, fixed_session):
     assert error.device_output == "% Invalid input (at token 0: 'bad')"
     assert commands(sent) == [
         (f"configure session {SESSION}", PRIV),
-        ("hostname r2", ""),
-        ("bad line", ""),
+        ("hostname r2", PRIV),
+        ("bad line", PRIV),
+        # `abort` leaves the session from inside it; the exec command then removes the
+        # session in case `abort` was not read inside the session.
+        ("abort", PRIV),
         (f"configure session {SESSION} abort", PRIV),
     ]
     assert candidate.session is None
@@ -147,6 +150,7 @@ def test_load_clean_config_failure_aborts_session(eos, fixed_session):
     assert [s.input_ for s in sent] == [
         f"configure session {SESSION}",
         "rollback clean-config",
+        "abort",
         f"configure session {SESSION} abort",
     ]
 
@@ -159,9 +163,24 @@ def test_load_transport_error_aborts_session_and_reraises(eos, fixed_session):
 
     cleanup = steps.throw(TimeoutError("timed out"))
 
+    assert (cleanup.input_, cleanup.mode) == ("abort", PRIV)
+    cleanup = steps.send(Reply("", False))
     assert (cleanup.input_, cleanup.mode) == (f"configure session {SESSION} abort", PRIV)
     with pytest.raises(TimeoutError):
         steps.send(Reply("", False))
+
+
+def test_load_cleanup_replies_are_ignored(eos, fixed_session):
+    candidate = Candidate(config="bad line", replace=False)
+    replies = {
+        "bad line": Reply("% Invalid input", True),
+        "abort": Reply("% Error", True),
+        f"configure session {SESSION} abort": Reply("% Error", True),
+    }
+
+    error, _ = drive_until_error(eos.load(candidate), replies)
+
+    assert error.device_output == "% Invalid input"
 
 
 def test_diff_shows_named_session_diffs(eos):
@@ -423,3 +442,20 @@ def test_clean_removes_global_comments_and_blank_lines(eos):
 
 def test_message_problem_is_none_because_the_rules_refuse_every_message():
     assert PLATFORMS["arista_eos"].message_problem("CHG-1") is None
+
+
+def test_long_commands_use_the_long_timeout(eos):
+    _, commit = drive(eos.commit(loaded(), None, None, True))
+    _, timer = drive(eos.commit(loaded(), None, 90, False))
+    _, confirm = drive(eos.confirm(PendingCommit(session=SESSION)))
+    _, rollback = drive(eos.rollback())
+    sent = [*commit, *timer, *confirm, *rollback]
+
+    long = {s.input_ for s in sent if s.timeout_ns == LONG_TIMEOUT_NS}
+    assert long == {
+        f"configure session {SESSION} commit",
+        f"configure session {SESSION} commit timer 00:01:30",
+        "copy running-config startup-config",
+        f"configure replace {ROLLBACK}",
+    }
+    assert all(s.timeout_ns is None for s in sent if s.input_ not in long)

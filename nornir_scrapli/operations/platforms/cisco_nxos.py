@@ -75,7 +75,7 @@ https://www.firewall.cx/cisco/cisco-data-center/cisco-nexus-checkpoint-rollback-
 import re
 from typing import List, Literal, Optional, Tuple
 
-from nornir_scrapli.operations._io import Reply, Send, Steps
+from nornir_scrapli.operations._io import LONG_TIMEOUT_NS, Reply, Send, Steps
 from nornir_scrapli.operations.platforms._tcl import write_file_steps
 from nornir_scrapli.operations.platforms.base import (
     DeviceRejected,
@@ -271,6 +271,9 @@ class CiscoNxos:
             DeviceRejected: The device rejected the write, or `tclquit` did not answer as
                 expected.
         """
+        # `tclquit` is sent with an empty mode, which requests privileged_exec. scrapli
+        # reads the `host-tcl#` prompt as privileged_exec, so it sends no mode change and
+        # `tclquit` reaches the Tcl shell.
         try:
             yield from write_file_steps(TCL_CANDIDATE_FILE, candidate.config)
         except Exception:
@@ -348,14 +351,15 @@ class CiscoNxos:
             # `checkpoint file` onto an existing file could ask a question whose default
             # answer is no.
             yield self._delete(ROLLBACK_FILE)
-            _status((yield Send(f"checkpoint file {ROLLBACK_FILE}", PRIVILEGED_EXEC)))
+            checkpoint = f"checkpoint file {ROLLBACK_FILE}"
+            _status((yield Send(checkpoint, PRIVILEGED_EXEC, timeout_ns=LONG_TIMEOUT_NS)))
             applying = True
             if candidate.replace:
                 command = f"rollback running-config file {CANDIDATE_FILE}"
-                _rolled_back((yield Send(command, PRIVILEGED_EXEC)))
+                _rolled_back((yield Send(command, PRIVILEGED_EXEC, timeout_ns=LONG_TIMEOUT_NS)))
             else:
                 command = f"copy {CANDIDATE_FILE} running-config"
-                _copied((yield Send(command, PRIVILEGED_EXEC)))
+                _copied((yield Send(command, PRIVILEGED_EXEC, timeout_ns=LONG_TIMEOUT_NS)))
         except Exception:
             if applying:
                 yield self._restore()
@@ -493,8 +497,10 @@ class CiscoNxos:
 
     @staticmethod
     def _restore() -> Send:
-        return Send(f"rollback running-config file {ROLLBACK_FILE}", PRIVILEGED_EXEC)
+        command = f"rollback running-config file {ROLLBACK_FILE}"
+        return Send(command, PRIVILEGED_EXEC, timeout_ns=LONG_TIMEOUT_NS)
 
     @staticmethod
     def _copy_running_to_startup() -> Send:
-        return Send("copy running-config startup-config", PRIVILEGED_EXEC)
+        command = "copy running-config startup-config"
+        return Send(command, PRIVILEGED_EXEC, timeout_ns=LONG_TIMEOUT_NS)

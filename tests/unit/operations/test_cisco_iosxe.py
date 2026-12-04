@@ -1,6 +1,6 @@
 import pytest
 
-from nornir_scrapli.operations._io import Reply
+from nornir_scrapli.operations._io import LONG_TIMEOUT_NS, Reply
 from nornir_scrapli.operations.platforms import PLATFORMS
 from nornir_scrapli.operations.platforms._tcl import write_file_steps
 from nornir_scrapli.operations.platforms.base import (
@@ -272,7 +272,8 @@ def test_merge_revert_in_uses_terminal_revert_timer(ios):
         (DELETE_ROLLBACK, PRIV),
         (COPY_ROLLBACK, PRIV),
         ("configure terminal revert timer 5", PRIV),
-        ("end", ""),
+        # scrapli recorded privileged_exec for the timer command, so no mode change is sent.
+        ("end", PRIV),
         (COPY_MERGE, PRIV),
         (DELETE, PRIV),
     ]
@@ -513,3 +514,17 @@ def test_clean_removes_header_and_blank_lines(ios):
 
 def test_message_problem_is_none_because_the_rules_refuse_every_message():
     assert PLATFORMS["cisco_iosxe"].message_problem("CHG-1") is None
+
+
+def test_long_commands_use_the_long_timeout(ios):
+    _, replace = drive(ios.commit(loaded(replace=True), None, None, True), {REPLACE: "Done"})
+    _, merge = drive(ios.commit(loaded(), None, None, False))
+    _, restore = drive_until_error(
+        ios.commit(loaded(), None, None, False), {COPY_MERGE: Reply("% Error", True)}
+    )
+    _, rollback = drive(ios.rollback(), {f"configure replace {ROLLBACK} force": "Done"})
+    sent = [*replace, *merge, *restore, *rollback]
+
+    long = {s.input_ for s in sent if s.timeout_ns == LONG_TIMEOUT_NS}
+    assert long == {REPLACE, COPY_MERGE, SAVE, f"configure replace {ROLLBACK} force"}
+    assert all(s.timeout_ns is None for s in sent if s.input_ not in long)

@@ -1,6 +1,6 @@
 import pytest
 
-from nornir_scrapli.operations._io import Reply
+from nornir_scrapli.operations._io import LONG_TIMEOUT_NS, EnterMode, Reply
 from nornir_scrapli.operations.platforms import PLATFORMS
 from nornir_scrapli.operations.platforms.base import DeviceRejected, PendingCommit
 from nornir_scrapli.operations.platforms.cisco_iosxr import CiscoIosxr
@@ -67,8 +67,12 @@ def loaded(replace=False, config="hostname r2\n"):
     return Candidate(config=config, replace=replace)
 
 
+# How `commands` shows an `EnterMode` step, which sends no command of its own.
+ENTER_MODE = "<enter mode>"
+
+
 def commands(sent):
-    return [(s.input_, s.mode) for s in sent]
+    return [(ENTER_MODE if isinstance(s, EnterMode) else s.input_, s.mode) for s in sent]
 
 
 def test_platform_is_registered_with_its_attributes():
@@ -128,6 +132,7 @@ def test_load_failure_aborts_and_raises(xr):
         ("hostname r2", CONF),
         ("bad line", CONF),
         ("abort", CONF),
+        (ENTER_MODE, PRIV),
     ]
 
 
@@ -154,8 +159,9 @@ def test_load_transport_error_aborts_and_reraises(xr):
     steps.send(Reply("", False))  # hostname r2
 
     abort = steps.throw(TimeoutError("timed out"))
+    enter = steps.send(Reply("", False))
 
-    assert (abort.input_, abort.mode) == ("abort", CONF)
+    assert (abort.input_, abort.mode, enter) == ("abort", CONF, EnterMode(PRIV))
     with pytest.raises(TimeoutError):
         steps.send(Reply("", False))
 
@@ -227,7 +233,7 @@ def test_diff_failure_raises(xr, reply):
 def test_discard_aborts_in_configuration_mode(xr):
     _, sent = drive(xr.discard(loaded()))
 
-    assert commands(sent) == [("abort", CONF)]
+    assert commands(sent) == [("abort", CONF), (ENTER_MODE, PRIV)]
 
 
 def test_discard_failure_raises(xr):
@@ -241,14 +247,14 @@ def test_discard_failure_raises(xr):
 def test_commit_merge_commits_then_ends(xr):
     _, sent = drive(xr.commit(loaded(), None, None, True))
 
-    assert commands(sent) == [("commit", CONF), ("abort", CONF)]
+    assert commands(sent) == [("commit", CONF), ("abort", CONF), (ENTER_MODE, PRIV)]
     assert sent[0].prompt_pattern is None
 
 
 def test_replace_commit_answers_proceed_prompt(xr):
     _, sent = drive(xr.commit(loaded(replace=True), None, None, False))
 
-    assert commands(sent) == [("commit replace", CONF), ("abort", CONF)]
+    assert commands(sent) == [("commit replace", CONF), ("abort", CONF), (ENTER_MODE, PRIV)]
     assert sent[0].prompt_pattern == r"proceed\?"
     assert sent[0].response == "yes"
 
@@ -272,7 +278,12 @@ def test_commit_failure_shows_failed_aborts_and_raises(xr, reply):
 
     assert isinstance(error, DeviceRejected)
     assert error.device_output == FAILED_DETAIL
-    assert commands(sent) == [("commit", CONF), (SHOW_FAILED, CONF), ("abort", CONF)]
+    assert commands(sent) == [
+        ("commit", CONF),
+        (SHOW_FAILED, CONF),
+        ("abort", CONF),
+        (ENTER_MODE, PRIV),
+    ]
 
 
 def test_commit_failure_text_raises(xr):
@@ -283,7 +294,12 @@ def test_commit_failure_text_raises(xr):
     error, sent = drive_until_error(xr.commit(loaded(), None, None, False), replies)
 
     assert isinstance(error, DeviceRejected)
-    assert commands(sent) == [("commit", CONF), (SHOW_FAILED, CONF), ("abort", CONF)]
+    assert commands(sent) == [
+        ("commit", CONF),
+        (SHOW_FAILED, CONF),
+        ("abort", CONF),
+        (ENTER_MODE, PRIV),
+    ]
 
 
 def test_commit_failure_with_blank_failed_output_keeps_commit_text(xr):
@@ -316,8 +332,9 @@ def test_commit_transport_error_aborts_and_reraises(xr):
     next(steps)  # commit
 
     abort = steps.throw(TimeoutError("timed out"))
+    enter = steps.send(Reply("", False))
 
-    assert (abort.input_, abort.mode) == ("abort", CONF)
+    assert (abort.input_, abort.mode, enter) == ("abort", CONF, EnterMode(PRIV))
     with pytest.raises(TimeoutError):
         steps.send(Reply("", False))
 
@@ -325,6 +342,7 @@ def test_commit_transport_error_aborts_and_reraises(xr):
 def test_commit_abort_reply_after_success_is_ignored(xr):
     _, sent = drive(xr.commit(loaded(), None, None, False), {"abort": Reply("% x", True)})
 
+    # A failed `abort` may leave uncommitted changes, so privileged exec is not entered.
     assert sent[-1].input_ == "abort"
 
 
@@ -417,7 +435,7 @@ def test_reads_stay_in_configuration_mode(xr):
     sent += drive(xr.pending_commit(candidate))[1]
 
     assert all(s.mode == CONF for s in sent)
-    assert not {"end", "abort"} & {s.input_ for s in sent}
+    assert not {"end", "abort"} & {command for command, _ in commands(sent)}
 
 
 @pytest.mark.parametrize(
@@ -458,3 +476,19 @@ def test_clean_removes_header_lines_and_blank_lines(xr):
     )
 
     assert xr.clean(config) == "!\nhostname r1\nend"
+
+
+def test_discard_with_a_failed_abort_does_not_enter_privileged_exec(xr):
+    with pytest.raises(DeviceRejected):
+        drive(xr.discard(loaded()), {"abort": Reply("% x", True)})
+
+
+def test_commits_and_rollback_use_the_long_timeout(xr):
+    _, merge = drive(xr.commit(loaded(), "x", None, False))
+    _, replace = drive(xr.commit(loaded(replace=True), None, None, False))
+    _, rollback = drive(xr.rollback(), {"rollback configuration last 1": ROLLBACK_DONE})
+    sent = [s for s in (*merge, *replace, *rollback) if not isinstance(s, EnterMode)]
+
+    long = [s.input_ for s in sent if s.timeout_ns == LONG_TIMEOUT_NS]
+    assert long == ["commit comment x", "commit replace", "rollback configuration last 1"]
+    assert all(s.timeout_ns is None for s in sent if s.input_ not in long)
