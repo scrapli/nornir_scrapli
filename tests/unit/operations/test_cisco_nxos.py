@@ -30,7 +30,13 @@ NOT_A_CHECKPOINT = (
     "ERROR: Rollback patch computation failed due to the following reason(s)\n"
     "The checkpoint file was not created using checkpoint CLI"
 )
-REPLIES = {CHECKPOINT: ".Done", REPLACE: ROLLBACK_DONE, RESTORE: ROLLBACK_DONE, SAVE: COPY_DONE}
+REPLIES = {
+    CHECKPOINT: ".Done",
+    REPLACE: ROLLBACK_DONE,
+    RESTORE: ROLLBACK_DONE,
+    MERGE: "Copy complete.",
+    SAVE: COPY_DONE,
+}
 
 
 @pytest.fixture
@@ -310,11 +316,13 @@ def test_commit_failure_before_applying_deletes_candidate_only(nxos, replies):
     [
         (False, MERGE, Reply("% Invalid command at '^' marker.", True)),
         (False, MERGE, Reply("ERROR: Unable to apply line", False)),
+        (False, MERGE, Reply("", False)),
+        (False, MERGE, Reply("Syntax error while parsing 'foo'", False)),
         (True, REPLACE, Reply(NOT_A_CHECKPOINT, False)),
         (True, REPLACE, Reply("Rollback failed.", False)),
         (True, REPLACE, Reply("", False)),
     ],
-    ids=["merge-failed", "merge-error", "replace-error", "replace-failed", "replace-silent"],
+    ids=["merge-failed", "merge-error", "merge-silent", "merge-unflagged", "replace-error", "replace-failed", "replace-silent"],
 )  # fmt: skip
 def test_commit_failure_restores_checkpoint_deletes_candidate_and_raises(
     nxos, replace, command, reply

@@ -58,7 +58,9 @@ Vendor documentation of each command, checked on 2026-12-04:
 
 Output texts not described by Cisco and taken from other sources, so not verified:
 `Rollback completed successfully` and `Rollback failed` (NAPALM `nxos_ssh.py`), `Copy
-complete` (NAPALM `nxos_ssh.py` `_copy_run_start`, scrapli_cfg session), `No such file or
+complete` after `copy running-config startup-config` (NAPALM `nxos_ssh.py`
+`_copy_run_start`, scrapli_cfg session) and after `copy <file> running-config` (assumed to
+be the same text; no recorded output found), `No such file or
 directory` from `dir` (NAPALM `nxos.py`), `Exiting Tcl` (scrapli_cfg session),
 `Rollback Patch is Empty` (NAPALM `nxos.py`).
 
@@ -155,8 +157,11 @@ def _rolled_back(reply: Reply) -> None:
         raise DeviceRejected(reply.text)
 
 
-def _saved(reply: Reply) -> None:
-    """Check the output of `copy running-config startup-config`, as NAPALM checks it.
+def _copied(reply: Reply) -> None:
+    """Check the output of a `copy`, as NAPALM checks `copy running-config startup-config`.
+
+    An empty reply or error text that does not start with `%` or `ERROR` does not show that
+    the copy completed, so it fails too.
 
     Raises:
         DeviceRejected: The output shows an error, or does not show that the copy completed.
@@ -310,7 +315,7 @@ class CiscoNxos:
                 _rolled_back((yield Send(command, PRIVILEGED_EXEC)))
             else:
                 command = f"copy {CANDIDATE_FILE} running-config"
-                _status((yield Send(command, PRIVILEGED_EXEC)))
+                _copied((yield Send(command, PRIVILEGED_EXEC)))
         except Exception:
             if applying:
                 yield self._restore()
@@ -318,7 +323,7 @@ class CiscoNxos:
             raise
         yield self._delete(CANDIDATE_FILE)
         if save:
-            _saved((yield self._copy_running_to_startup()))
+            _copied((yield self._copy_running_to_startup()))
 
     def pending_commit(self, candidate: Optional[Candidate]) -> Steps[Optional[PendingCommit]]:
         """Return `None`: NX-OS has no commit that waits for confirmation.
@@ -390,7 +395,7 @@ class CiscoNxos:
             Commands for the device.
         """
         _status((yield Send(DONT_ASK, PRIVILEGED_EXEC)))
-        _saved((yield self._copy_running_to_startup()))
+        _copied((yield self._copy_running_to_startup()))
 
     def read_config(
         self,
