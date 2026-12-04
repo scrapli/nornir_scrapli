@@ -690,7 +690,7 @@ class RaisingCli:
         self.failing = failing
         self.sent = []
 
-    def send_input(self, *, input_, requested_mode=""):
+    def send_input(self, *, input_, requested_mode="", operation_timeout_ns=None):
         self.sent.append(input_)
         if input_ in self.failing:
             raise TimeoutError(f"timeout on {input_}")

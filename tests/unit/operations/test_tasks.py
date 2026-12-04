@@ -58,11 +58,11 @@ class FakeCli:
     async def close_async(self):
         pass
 
-    def send_input(self, *, input_, requested_mode=""):
+    def send_input(self, *, input_, requested_mode="", operation_timeout_ns=None):
         self.sent.append(input_)
         return SimpleNamespace(result="", failed=False)
 
-    async def send_input_async(self, *, input_, requested_mode=""):
+    async def send_input_async(self, *, input_, requested_mode="", operation_timeout_ns=None):
         return self.send_input(input_=input_, requested_mode=requested_mode)
 
 

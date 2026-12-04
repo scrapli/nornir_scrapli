@@ -1,15 +1,24 @@
 """Command exchange between platform code and a scrapli connection.
 
-Platform code is written once as a generator that yields `Send` and receives `Reply`.
-`run_sync` and `run_async` drive that generator over a scrapli `Cli` connection.
+Platform code is written once as a generator that yields `Send` or `EnterMode` and
+receives `Reply`. `run_sync` and `run_async` drive that generator over a scrapli `Cli`
+connection.
+
+scrapli records the mode that it last requested, and reads the prompt only when a command
+requests a different mode. A command sent with an empty mode requests the default mode of
+the platform (`privileged_exec`, or `exec` on Junos), not the current mode.
 """
 
 from dataclasses import dataclass
-from typing import Generator, Optional, TypeVar
+from typing import Generator, Optional, TypeVar, Union
 
 from scrapli import Cli
 
 T = TypeVar("T")
+
+# Timeout of the commands that can take long on a device: commits, configuration replaces,
+# rollbacks and copies of the configuration. Other commands use the connection timeout.
+LONG_TIMEOUT_NS = 90_000_000_000
 
 
 @dataclass(frozen=True)
@@ -18,15 +27,36 @@ class Send:
 
     Attributes:
         input_: Command text.
-        mode: Scrapli mode to send in; an empty string sends in the current mode.
+        mode: Scrapli mode to send in. An empty string requests the default mode of the
+            platform (`privileged_exec`, or `exec` on Junos); scrapli sends no mode change
+            when the mode that it last recorded is that mode.
         prompt_pattern: Pattern of one confirmation prompt to answer with `response`.
         response: Answer to the confirmation prompt.
+        timeout_ns: Timeout of this command in nanoseconds; `None` uses the timeout of the
+            connection.
     """
 
     input_: str
     mode: str = ""
     prompt_pattern: Optional[str] = None
     response: str = ""
+    timeout_ns: Optional[int] = None
+
+
+@dataclass(frozen=True)
+class EnterMode:
+    """Make scrapli read the prompt and enter a mode.
+
+    Used after a command that changes the mode without scrapli knowing it, such as
+    `exit configuration-mode` on Junos: scrapli still records the mode of that command, so
+    without this step it would send the next command of that mode at the wrong prompt.
+    When the device is already in `mode`, scrapli sends no command.
+
+    Attributes:
+        mode: Scrapli mode to enter.
+    """
+
+    mode: str
 
 
 @dataclass(frozen=True)
@@ -42,33 +72,44 @@ class Reply:
     failed: bool
 
 
-Steps = Generator[Send, Reply, T]
+Step = Union[Send, EnterMode]
+Steps = Generator[Step, Reply, T]
 
 
-def _send_sync(cli: Cli, send: Send) -> Reply:
-    if send.prompt_pattern is None:
-        result = cli.send_input(input_=send.input_, requested_mode=send.mode)
+def _send_sync(cli: Cli, step: Step) -> Reply:
+    if isinstance(step, EnterMode):
+        result = cli.enter_mode(step.mode)
+    elif step.prompt_pattern is None:
+        result = cli.send_input(
+            input_=step.input_, requested_mode=step.mode, operation_timeout_ns=step.timeout_ns
+        )
     else:
         result = cli.send_prompted_input(
-            input_=send.input_,
+            input_=step.input_,
             prompt="",
-            prompt_pattern=send.prompt_pattern,
-            response=send.response,
-            requested_mode=send.mode,
+            prompt_pattern=step.prompt_pattern,
+            response=step.response,
+            requested_mode=step.mode,
+            operation_timeout_ns=step.timeout_ns,
         )
     return Reply(text=result.result, failed=result.failed)
 
 
-async def _send_async(cli: Cli, send: Send) -> Reply:
-    if send.prompt_pattern is None:
-        result = await cli.send_input_async(input_=send.input_, requested_mode=send.mode)
+async def _send_async(cli: Cli, step: Step) -> Reply:
+    if isinstance(step, EnterMode):
+        result = await cli.enter_mode_async(step.mode)
+    elif step.prompt_pattern is None:
+        result = await cli.send_input_async(
+            input_=step.input_, requested_mode=step.mode, operation_timeout_ns=step.timeout_ns
+        )
     else:
         result = await cli.send_prompted_input_async(
-            input_=send.input_,
+            input_=step.input_,
             prompt="",
-            prompt_pattern=send.prompt_pattern,
-            response=send.response,
-            requested_mode=send.mode,
+            prompt_pattern=step.prompt_pattern,
+            response=step.response,
+            requested_mode=step.mode,
+            operation_timeout_ns=step.timeout_ns,
         )
     return Reply(text=result.result, failed=result.failed)
 
@@ -83,7 +124,7 @@ def run_sync(cli: Cli, steps: Steps[T]) -> T:
 
     Args:
         cli: Open scrapli connection.
-        steps: Generator that yields `Send` and receives `Reply`.
+        steps: Generator that yields `Send` or `EnterMode` and receives `Reply`.
 
     Returns:
         The return value of the generator.
@@ -113,7 +154,7 @@ async def run_async(cli: Cli, steps: Steps[T]) -> T:
 
     Args:
         cli: Open scrapli connection.
-        steps: Generator that yields `Send` and receives `Reply`.
+        steps: Generator that yields `Send` or `EnterMode` and receives `Reply`.
 
     Returns:
         The return value of the generator.
