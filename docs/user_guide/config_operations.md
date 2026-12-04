@@ -107,7 +107,7 @@ The tasks use the `scrapli` connection only. They do not use `scrapli_netconf`.
 
 | Platform | Candidate configuration | Commit comment (`message`) | Commit that waits for confirmation (`revert_in`) | Startup configuration (`source="startup"`) |
 |---|---|---|---|---|
-| `arista_eos` | Configuration session | Refused | Seconds, up to 24 hours (upper limit not verified) | Supported |
+| `arista_eos` | Configuration session | Refused | Seconds, below 24 hours (upper limit not verified) | Supported |
 | `cisco_iosxe` | File on flash | Refused | Whole minutes, 1 to 120 | Supported |
 | `cisco_nxos` | File on bootflash | Refused | Refused | Supported |
 | `juniper_junos` | File in `/var/tmp`, loaded into the shared configuration database | Supported | Whole minutes, 1 to 65535 | Refused |
@@ -136,9 +136,10 @@ for confirmation.
 
 ### Device commands and vendor documentation
 
-The tasks send the commands below. The module of each platform lists every command with
-the source of its description. Where the table says "not verified", the command was not
-checked against vendor documentation. The vendor pages checked on 2026-12-04 are linked.
+The lists below name the main commands that the tasks send. The docstring of each platform
+module lists every command with the source of its description. Where a platform below says
+"not verified", the command was not checked against vendor documentation. The vendor pages
+checked on 2026-12-04 are linked.
 
 Arista EOS (`arista_eos`), module `nornir_scrapli.operations.platforms.arista_eos`:
 
