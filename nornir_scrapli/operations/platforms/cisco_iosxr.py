@@ -6,10 +6,28 @@ written to a file. `commit_config` runs `commit` (`commit replace` for a replace
 leaves with `end`; `discard_config` runs `abort`. IOS-XR has no startup configuration: a
 commit persists, so `save` is ignored.
 
-Not written yet: `pending_commit`, `confirm` and `cancel_pending`. The Cisco command
-references read (below) document no command that shows a commit waiting for confirmation,
-and the plan requires the pending commit to be read from the device. The class is not
-added to `PLATFORMS` until these methods exist.
+Commits that wait for confirmation are not supported: `revert_in` raises `UnsupportedInput`,
+as on NX-OS. The plan requires the pending commit to be read from the device, and the Cisco
+command references read (below) document no command that shows a commit waiting for
+confirmation. So `pending_commit` returns `None` without sending a command, and `confirm`
+and `cancel_pending` are never called. A trial commit made outside these tasks (for example
+`commit confirmed` typed by hand) is therefore not detected: `rollback_config` rolls back
+the last commit instead of cancelling it. This was a controller ruling on 2026-12-04, for
+the user to revisit.
+
+Search for a command that shows a commit waiting for confirmation, on 2026-12-04:
+
+- Pages read: the [8000 reference][ref-8000] (all of it), the [ASR 9000
+  reference][ref-9000] (first part), the [CRS 5.3 reference][ref-crs] (all of it) and the
+  [IOS XR 3.7 reference][ref-37] (first part), plus web searches restricted to cisco.com.
+- `commit confirmed`: "During the trial configuration period, enter the commit command to
+  confirm the configuration. If the commit command is not entered, then the system reverts
+  to the previous configuration when the trial time period expires."
+- The sample output of `show configuration commit list [number-of-commits] [detail]` has
+  the columns `SNo. Label/ID User Line Client Time Stamp`; the sample output of
+  `show configuration sessions` has `Current Configuration Session Line User Date Lock`.
+  Neither shows a trial commit. No page names a command that shows the remaining trial time
+  or that cancels the trial.
 
 Mode handling:
 
@@ -37,7 +55,7 @@ Vendor documentation of each command, checked on 2026-12-04:
 | `configure terminal` | not verified (scrapli definition) |
 | `abort` | [8000 reference][ref-8000], [ASR 9000 reference][ref-9000] |
 | `end` | [8000 reference][ref-8000] |
-| `commit`, `commit replace`, `confirmed`, `comment` | [8000][ref-8000], [ASR 9000][ref-9000] |
+| `commit`, `commit replace`, `comment` | [8000][ref-8000], [ASR 9000][ref-9000] |
 | `show configuration failed` | [8000 reference][ref-8000], [CRS 5.3 reference][ref-crs] |
 | `show configuration changes diff` | [8000 reference][ref-8000] (scrapli_cfg) |
 | `show commit changes diff` | [CRS 5.3 reference][ref-crs] (scrapli_cfg) |
@@ -48,10 +66,9 @@ Vendor documentation of each command, checked on 2026-12-04:
 What the pages say, and where this module differs from the plan:
 
 - `confirmed`: "commit a configuration on a trial basis for a minimum of 30 seconds and a
-  maximum of 300 seconds (5 minutes)" (all three references, and the 3.7 reference). The
-  plan gave 30 to 65535 seconds; `revert_in_problem` follows the documentation. NAPALM
-  pyIOSXR applies the same 30 to 300 range.
-- During the trial, "enter the commit command to confirm the configuration".
+  maximum of 300 seconds (5 minutes)" (all four references). NAPALM pyIOSXR applies the
+  same range. The range is not used, because `commit confirmed` is not sent (above); the
+  plan had given 30 to 65535 seconds.
 - Keyword order: the syntax line lists the keywords in alphabetical order ("commit
   [best-effort] [comment line] [confirmed [seconds | minutes minutes]] [force] [label line]
   [replace]"). No example combines them. `comment` takes a `line`, which is assumed to take
@@ -75,13 +92,14 @@ What the pages say, and where this module differs from the plan:
 [ref-8000]: https://www.cisco.com/c/en/us/td/docs/iosxr/cisco8000/system-management/b-system-management/m-conf-mgmt-commands.html
 [ref-9000]: https://www.cisco.com/c/en/us/td/docs/iosxr/asr9000/general-administration/command/b-general-administration-command-ios-xr-asr9000/m_yr_conf.html
 [ref-crs]: https://www.cisco.com/c/en/us/td/docs/routers/crs/software/crs_r5-3/sysman/command/reference/b-sysman-cr53xcrs/b-sysman-cr53xcrs_chapter_0110.html
+[ref-37]: https://www.cisco.com/en/US/docs/ios_xr_sw/iosxr_r3.7/system_management/command/reference/yr37conf.html
 """
 
 import re
 from typing import List, Literal, Optional, Tuple
 
 from nornir_scrapli.operations._io import Reply, Send, Steps
-from nornir_scrapli.operations.platforms.base import DeviceRejected
+from nornir_scrapli.operations.platforms.base import DeviceRejected, PendingCommit
 from nornir_scrapli.operations.state import Candidate
 
 PRIVILEGED_EXEC = "privileged_exec"
@@ -94,9 +112,7 @@ REPLACE_ANSWER = "yes"
 # `?` asks the CLI for help.
 UNSENDABLE = ("\n", "\r", "?")
 CHANGE_MARKS = ("+", "-", "#")
-TIMER_MIN = 30
-TIMER_MAX = 300
-REVERT_IN_PROBLEM = f"IOS-XR confirms commits after {TIMER_MIN} to {TIMER_MAX} seconds"
+NO_REVERT_IN = "IOS-XR has no documented command that reports a commit waiting for confirmation"
 
 # scrapli_cfg platform/core/cisco_iosxr/patterns.py
 TIMESTAMP_PATTERN = re.compile(
@@ -149,7 +165,7 @@ def _read(reply: Reply) -> str:
     return reply.text
 
 
-def _commit_command(replace: bool, message: Optional[str], revert_in: Optional[int]) -> str:
+def _commit_command(replace: bool, message: Optional[str]) -> str:
     """Return the `commit` command.
 
     Raises:
@@ -158,8 +174,6 @@ def _commit_command(replace: bool, message: Optional[str], revert_in: Optional[i
     command = "commit"
     if replace:
         command += " replace"
-    if revert_in is not None:
-        command += f" confirmed {revert_in}"
     if message:
         if any(char in message for char in UNSENDABLE):
             raise DeviceRejected(
@@ -177,18 +191,16 @@ class CiscoIosxr:
     supports_message = True
 
     def revert_in_problem(self, revert_in: int, replace: bool) -> Optional[str]:
-        """Return why `revert_in` cannot be used with `commit confirmed`.
+        """Return why `revert_in` cannot be used: the pending commit cannot be read.
 
         Args:
             revert_in: Seconds after which the device reverts the commit.
             replace: Whether the candidate replaces the configuration.
 
         Returns:
-            The reason, or `None` when the timer can be set exactly.
+            The reason.
         """
-        if not TIMER_MIN <= revert_in <= TIMER_MAX:
-            return REVERT_IN_PROBLEM
-        return None
+        return NO_REVERT_IN
 
     def load(self, candidate: Candidate) -> Steps[None]:
         """Enter configuration mode and send each line of the candidate.
@@ -270,7 +282,7 @@ class CiscoIosxr:
         Args:
             candidate: Loaded candidate.
             message: Comment to store with the commit.
-            revert_in: Seconds after which the device reverts the commit unless confirmed.
+            revert_in: Not supported on IOS-XR; the rules reject it before this call.
             save: Ignored: an IOS-XR commit persists.
 
         Yields:
@@ -280,7 +292,7 @@ class CiscoIosxr:
             DeviceRejected: The message cannot be sent, or the device rejected the commit.
         """
         try:
-            command = _commit_command(candidate.replace, message, revert_in)
+            command = _commit_command(candidate.replace, message)
             if candidate.replace:
                 send = Send(command, CONFIGURATION, REPLACE_PROMPT, REPLACE_ANSWER)
             else:
@@ -293,6 +305,51 @@ class CiscoIosxr:
             yield Send("abort", CONFIGURATION)
             raise
         yield Send("end", CONFIGURATION)
+
+    def pending_commit(self, candidate: Optional[Candidate]) -> Steps[Optional[PendingCommit]]:
+        """Return `None`: commits that wait for confirmation are not supported.
+
+        Args:
+            candidate: Loaded candidate, or `None`; not used.
+
+        Yields:
+            Nothing: no command is sent.
+
+        Returns:
+            `None`.
+        """
+        return None
+        yield  # makes this function a generator  # pragma: no cover
+
+    def confirm(self, pending: PendingCommit) -> Steps[None]:
+        """Never called, because `pending_commit` always returns `None`.
+
+        Args:
+            pending: The commit that waits.
+
+        Yields:
+            Nothing: the method raises first.
+
+        Raises:
+            NotImplementedError: Always.
+        """
+        raise NotImplementedError(NO_REVERT_IN)
+        yield  # makes this function a generator  # pragma: no cover
+
+    def cancel_pending(self, pending: PendingCommit) -> Steps[None]:
+        """Never called, because `pending_commit` always returns `None`.
+
+        Args:
+            pending: The commit that waits.
+
+        Yields:
+            Nothing: the method raises first.
+
+        Raises:
+            NotImplementedError: Always.
+        """
+        raise NotImplementedError(NO_REVERT_IN)
+        yield  # makes this function a generator  # pragma: no cover
 
     def rollback(self) -> Steps[None]:
         """Roll back the last commit with `rollback configuration last 1`.

@@ -427,14 +427,48 @@ DIALOGUES["juniper_junos"] = Dialogue(
     saves=False,
 )
 
+XR_DIFF = (
+    "Building configuration...\n!! IOS XR Configuration 7.3.2\n"
+    "+hostname nornir-functional\n+ntp server 192.0.2.1\nend"
+)
+# `configure terminal`, `abort` and `end` are the static entries of `helpers.py`, which move
+# between the prompts. `show commit changes diff` is described in the CRS 5.3 command
+# reference; its sample output is not documented, so the diff text follows the `+` legend
+# of `show configuration commit changes diff` (System Management Command Reference for
+# Cisco 8000 Series Routers). The output of `rollback configuration last 1` is not
+# documented (see the docstring of `nornir_scrapli/operations/platforms/cisco_iosxr.py`).
+
+DIALOGUES["cisco_iosxr"] = Dialogue(
+    responses={
+        **dict.fromkeys(CONFIG_LINES_SENT, ""),
+        "show commit changes diff": XR_DIFF,
+        "commit": "",
+        "rollback configuration last 1": "",
+    },
+    pending={},
+    load=["configure terminal", *CONFIG_LINES_SENT],
+    diff=["show commit changes diff"],
+    discard=["abort"],
+    # IOS-XR commits that wait for confirmation are not supported, so no command reads them.
+    status=[],
+    commit=["commit", "end"],
+    commit_revert_in=[],
+    confirm=[],
+    rollback=["rollback configuration last 1"],
+    diff_output=XR_DIFF,
+    # An IOS-XR commit persists; there is no startup configuration to save.
+    saves=False,
+)
+
 JOURNEY_PLATFORMS = list(DIALOGUES)
-# Platforms with a commit that waits for confirmation.
+# Platforms without a commit that waits for confirmation.
+NO_REVERT_IN_PLATFORMS = {
+    "cisco_nxos": "NX-OS has no commit that waits for confirmation",
+    "cisco_iosxr": "IOS-XR has no documented command that reports a pending commit",
+}
 P3_PLATFORMS = [
-    pytest.param(
-        platform,
-        marks=pytest.mark.skip(reason="NX-OS has no commit that waits for confirmation"),
-    )
-    if platform == "cisco_nxos"
+    pytest.param(platform, marks=pytest.mark.skip(reason=NO_REVERT_IN_PLATFORMS[platform]))
+    if platform in NO_REVERT_IN_PLATFORMS
     else platform
     for platform in JOURNEY_PLATFORMS
 ]
@@ -522,10 +556,10 @@ def test_p3_commit_with_revert_in_then_confirm(journey):
     ]  # fmt: skip
 
 
-@pytest.mark.parametrize("platform", ["cisco_nxos"])
+@pytest.mark.parametrize("platform", list(NO_REVERT_IN_PLATFORMS))
 def test_p3_revert_in_unsupported(journey):
-    # NX-OS raises UnsupportedInput for revert_in before any device command; the candidate
-    # stays loaded.
+    # NX-OS and IOS-XR raise UnsupportedInput for revert_in before any device command; the
+    # candidate stays loaded.
     d = journey.dialogue
     run(journey, LoadConfig, LoadConfigInput(config=CONFIG))
     result = journey.nr.run_operation(

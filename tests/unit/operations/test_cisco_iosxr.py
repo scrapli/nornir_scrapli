@@ -1,7 +1,8 @@
 import pytest
 
 from nornir_scrapli.operations._io import Reply
-from nornir_scrapli.operations.platforms.base import DeviceRejected
+from nornir_scrapli.operations.platforms import PLATFORMS
+from nornir_scrapli.operations.platforms.base import DeviceRejected, PendingCommit
 from nornir_scrapli.operations.platforms.cisco_iosxr import CiscoIosxr
 from nornir_scrapli.operations.state import Candidate
 
@@ -35,8 +36,9 @@ def commands(sent):
     return [(s.input_, s.mode) for s in sent]
 
 
-def test_platform_attributes():
-    xr = CiscoIosxr()
+def test_platform_is_registered_with_its_attributes():
+    xr = PLATFORMS["cisco_iosxr"]
+    assert isinstance(xr, CiscoIosxr)
     assert xr.name == "cisco_iosxr"
     assert xr.has_startup is False
     assert xr.supports_message is True
@@ -182,10 +184,10 @@ def test_replace_commit_answers_proceed_prompt(xr):
     assert sent[0].response == "yes"
 
 
-def test_commit_with_revert_in_and_message(xr):
-    _, sent = drive(xr.commit(loaded(replace=True), "change NTP", 120, False))
+def test_commit_with_message(xr):
+    _, sent = drive(xr.commit(loaded(replace=True), "change NTP", None, False))
 
-    assert sent[0].input_ == "commit replace confirmed 120 comment change NTP"
+    assert sent[0].input_ == "commit replace comment change NTP"
     assert sent[0].mode == CONF
 
 
@@ -248,6 +250,23 @@ def test_commit_end_reply_after_success_is_ignored(xr):
     assert sent[-1].input_ == "end"
 
 
+# pending commit
+
+
+@pytest.mark.parametrize("candidate", [None, loaded()])
+def test_pending_commit_is_always_none_without_a_command(xr, candidate):
+    pending, sent = drive(xr.pending_commit(candidate))
+
+    assert pending is None
+    assert sent == []
+
+
+@pytest.mark.parametrize("method", ["confirm", "cancel_pending"])
+def test_confirm_and_cancel_are_never_reached(xr, method):
+    with pytest.raises(NotImplementedError):
+        drive(getattr(xr, method)(PendingCommit()))
+
+
 # rollback and save_startup
 
 
@@ -302,6 +321,7 @@ def test_reads_stay_in_configuration_mode(xr):
     sent += drive(xr.diff(candidate), default=Reply("+hostname r2", False))[1]
     sent += drive(xr.read_config("running", candidate), default=Reply("x", False))[1]
     sent += drive(xr.read_config("candidate", candidate), default=Reply("x", False))[1]
+    sent += drive(xr.pending_commit(candidate))[1]
 
     assert all(s.mode == CONF for s in sent)
     assert not {"end", "abort"} & {s.input_ for s in sent}
@@ -324,17 +344,12 @@ def test_read_config_invalid_source_is_an_error(xr, source, candidate):
 # revert_in_problem and clean
 
 
-@pytest.mark.parametrize(
-    ("revert_in", "allowed"),
-    [(30, True), (90, True), (300, True), (0, False), (29, False), (301, False), (65535, False)],
-)
-def test_revert_in_problem(xr, revert_in, allowed):
-    problem = xr.revert_in_problem(revert_in, False)
-
-    if allowed:
-        assert problem is None
-    else:
-        assert problem == "IOS-XR confirms commits after 30 to 300 seconds"
+@pytest.mark.parametrize("replace", [False, True])
+@pytest.mark.parametrize("revert_in", [30, 120, 300])
+def test_revert_in_problem_always_returns_the_reason(xr, revert_in, replace):
+    assert xr.revert_in_problem(revert_in, replace) == (
+        "IOS-XR has no documented command that reports a commit waiting for confirmation"
+    )
 
 
 def test_clean_removes_header_lines_and_blank_lines(xr):
