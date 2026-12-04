@@ -203,11 +203,29 @@ Every platform has these limits:
   configuration is loaded on the connection. Run `discard_config` or `commit_config`
   first.
 - When `configure` fails and the connection then fails during the discard that `configure`
-  runs, the task reports the connection error instead of the first error. The connection
-  may still record the candidate configuration as loaded. Run `discard_config`.
+  runs, the task reports the first error, not the connection error. The connection may
+  still record the candidate configuration as loaded. Run `discard_config`.
 - If the connection closes between `load_config` and `commit_config`, for example after
-  `nr.close_connections()`, the candidate configuration is lost, and `commit_config` raises
-  `NoCandidateLoaded`.
+  `nr.close_connections()`, the connection no longer records the candidate configuration,
+  and `commit_config` raises `NoCandidateLoaded`. On Junos and IOS-XR, closing the
+  connection while a candidate configuration is loaded also waits until the timeout (see
+  the sections of these platforms below).
+- Commits, configuration replaces, rollbacks and copies of the configuration wait up to 90
+  seconds for the device to answer. The commands are listed below. Other commands use the
+  `operation_timeout_ns` of the connection.
+  - EOS: `configure session <name> commit` (with or without a timer),
+    `configure replace` and `copy running-config startup-config`.
+  - IOS-XE: `configure replace`, `copy <candidate file> running-config` and
+    `copy running-config startup-config`.
+  - NX-OS: `checkpoint file`, `rollback running-config file`,
+    `copy <candidate file> running-config` and `copy running-config startup-config`.
+  - Junos: every `commit`, including the `commit` that follows `rollback 1`.
+  - IOS-XR: every `commit` and `rollback configuration last 1`.
+- On EOS, IOS-XE and NX-OS, when the copy of the running configuration to the startup
+  configuration fails after a successful commit, `commit_config` and `configure` raise
+  `CommitConfigError`, although the running configuration has changed. Run
+  `rollback_config` to restore the previous configuration, or copy the running
+  configuration to the startup configuration on the device.
 - The tasks were tested only against the FakeNOS simulator, not against a device. Many
   device commands are marked "not verified" in the platform modules: all commands on EOS
   and on IOS-XE.
@@ -251,6 +269,12 @@ Every platform has these limits:
   requirement ([NAPALM NX-OS support](https://github.com/napalm-automation/napalm/blob/develop/docs/support/nxos.rst)).
   The device refuses a plain configuration.
 - The tasks send `terminal dont-ask`, which stays on for the rest of the connection.
+- `load_config` writes the candidate file from the Tcl shell, then sends `tclquit`. If
+  `tclquit` fails, the connection can stay in the Tcl shell, and the tasks do not leave
+  it: the next commands on that connection are sent to the Tcl shell.
+- `commit_config` deletes the previous rollback file before it saves a new one with
+  `checkpoint file`. If `checkpoint file` then fails, the device has no rollback file, and
+  `rollback_config` raises `RollbackConfigError` until a later commit saves one.
 - The text `Copy complete`, which a merge prints on success, is assumed from other sources
   and is not verified on a device.
 
@@ -258,7 +282,14 @@ Every platform has these limits:
 
 - The tasks load the candidate configuration into the shared configuration database
   without a lock (`configure`). Uncommitted changes of other users are part of the diff
-  and of the commit.
+  and of the commit. The loaded changes stay on the device until they are committed or
+  discarded, even when the connection closes, so the next load and commit by anyone on
+  the device includes them.
+- While a candidate configuration is loaded, closing the connection, or running another
+  task that leaves configuration mode on the same connection (such as `send_command`),
+  makes scrapli leave configuration mode. The device then asks whether to exit with
+  uncommitted changes, a question that scrapli does not answer, so the run waits until
+  the timeout. Run `discard_config` or `commit_config` first.
 - The candidate is the file `/var/tmp/nornir_scrapli_candidate.cfg`, written from the
   normal shell. In `csh`, a `!` followed by a word in a configuration line is refused,
   because `csh` reads it as history expansion.
@@ -269,7 +300,6 @@ Every platform has these limits:
   later with `force-commit-log`, the device refuses a commit without a message.
 - `save=False` is accepted, and the result always has `saved=False`, because commits
   persist. `get_config` with `source="startup"` is refused.
-- The candidate configuration is lost when the connection closes.
 
 ### Cisco IOS-XR
 
@@ -278,7 +308,14 @@ Every platform has these limits:
   seconds). A trial commit made outside these tasks is not detected, and `rollback_config`
   rolls back the last commit instead of cancelling the trial.
 - The candidate configuration exists only in the configuration session of the open
-  connection, and is lost when the connection closes.
+  connection.
+- While a candidate configuration is loaded, closing the connection, or running another
+  task that leaves configuration mode on the same connection (such as `send_command`),
+  makes scrapli send `end`. The device then asks whether to commit the uncommitted
+  changes, a question that scrapli does not answer, so the run waits until the timeout.
+  Run `discard_config` or `commit_config` first. Whether the device keeps or removes the
+  uncommitted changes when the connection then drops is not known: it was not verified.
+- A commit message that contains a line break or `?` is refused.
 - Lines of a candidate that are `commit`, `abort` or `exit` at the top level are refused.
   Lines that are `end` are skipped.
 - `save=False` is accepted, and the result always has `saved=False`.
