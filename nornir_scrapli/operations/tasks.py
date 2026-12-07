@@ -52,7 +52,7 @@ def get_platform(task: Task) -> Platform:
     """
     name = task.host.get_connection_parameters("scrapli").platform
     try:
-        platform: Platform = PLATFORMS[name]
+        platform: Platform = PLATFORMS[name or ""]
     except KeyError as exc:
         raise NornirScrapliInvalidPlatform(
             f"Platform `{name}` of host `{task.host.name}` has no configuration Operations; "
