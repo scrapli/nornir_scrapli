@@ -27,7 +27,8 @@ from nornir_scrapli.operations import rules
 from nornir_scrapli.operations._io import Reply, Send
 from nornir_scrapli.operations.platforms import PLATFORMS
 from nornir_scrapli.operations.state import OperationState
-from tests.unit.operations.scripted import drive
+
+from .scripted import drive
 
 CANDIDATE = "hostname matrix"
 
