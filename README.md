@@ -53,6 +53,11 @@ Upgrading from v1? Follow the [migration guide](docs/user_guide/migrating_to_v2.
 Inventory extras and task arguments change; `cfg_*` tasks are removed. Stay on the `1.x`
 line (`nornir-scrapli>=1,<2`) if you need scrapli v1 or scrapli_cfg integration.
 
+Configuration Operations (`load_config`, `diff_config`, `commit_config` and others) are
+available for `arista_eos`, `cisco_iosxe`, `cisco_nxos`, `juniper_junos` and `cisco_iosxr`
+with the `nornir_scrapli[operations]` extra. See the
+[configuration Operations guide](docs/user_guide/config_operations.md).
+
 
 ## Installation
 

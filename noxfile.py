@@ -23,6 +23,8 @@ def sync(session, group, *args):
         "--group",
         group,
         "--no-editable",
+        "--reinstall-package",
+        "nornir-scrapli",
         *args,
         env={"UV_PROJECT_ENVIRONMENT": session.virtualenv.location},
         external=True,

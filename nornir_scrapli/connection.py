@@ -58,9 +58,11 @@ class _ScrapliConnection:
     """
 
     connection: Any
+    operation_state: Optional[Any]
 
     def __init__(self) -> None:
         self.connection = None
+        self.operation_state = None
 
     def get_capabilities(self) -> FrozenSet[ConnectionCapability]:
         """Declare that the connection can be opened in sync or asyncio mode.
@@ -108,6 +110,7 @@ class _ScrapliConnection:
         )
         connection.open()
         self.connection = connection
+        self.operation_state = None
 
     async def aopen(
         self,
@@ -142,6 +145,7 @@ class _ScrapliConnection:
             await _release_partial_open(connection)
             raise
         self.connection = connection
+        self.operation_state = None
 
     def close(self) -> None:
         """Close a connection opened in sync mode; safe to call more than once."""
@@ -149,6 +153,7 @@ class _ScrapliConnection:
             return
         self.connection.close()
         self.connection = None
+        self.operation_state = None
 
     async def aclose(self) -> None:
         """Close a connection opened in asyncio mode; safe to call more than once.
@@ -159,6 +164,7 @@ class _ScrapliConnection:
             return
         await self.connection.close_async()
         self.connection = None
+        self.operation_state = None
 
 
 class ScrapliCore(_ScrapliConnection):
