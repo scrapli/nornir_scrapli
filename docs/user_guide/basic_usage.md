@@ -21,8 +21,9 @@ With nornir_scrapli you simply install this package along side "regular" Nornir,
 from nornir_scrapli.tasks import send_command
 ```
 
-As soon as a nornir_scrapli task is imported, it (`nornir_scrapli`) will register as a connection, and things should
- work as normal from there!
+`InitNornir` and `AInitNornir` discover the installed connection plugins automatically. If you construct
+`Nornir` directly, register `ScrapliCore` and `ScrapliConfig` with `CapabilityConnectionPluginRegister` and
+`ScrapliNetconf` with `ConnectionPluginRegister`.
 
 The last important difference with nornir_scrapli is that in addition to the "normal" data in the Nornir Result
  object, nornir_scrapli also assigns the scrapli `Response` object (or list of `Response` objects) to the
@@ -35,6 +36,45 @@ The last important difference with nornir_scrapli is that in addition to the "no
 >>> some_nornir_result["sea-ios-1"].scrapli_response.textfsm_parse_output()
 [[some structured data back from the device!]]
 ``` 
+
+## Typed Results
+
+In nornir_scrapli 1.6.0, each task declares the type of its result. With Nornir 3.7.0 or later, your editor
+and type checker can infer the type of `result` after `nr.run()`, `nr.arun()`, `task.run()` and `task.arun()`.
+
+We recommend using the latest version of `mypy` or `ty` to check task results.
+
+```python
+from nornir_scrapli.tasks import send_command
+
+results = nr.run(task=send_command, command="show version")
+for name, multi in results.items():
+    if not multi.failed:
+        print(name, multi.result.splitlines()[0])  # multi.result is a str
+```
+
+The type of `result` for each task:
+
+- `str`: `get_prompt`, `send_command`, `send_commands`, `send_commands_from_file`, the `cfg_*` tasks, and the
+  `netconf_*` tasks except `netconf_capabilities`
+- `Optional[str]`: `send_config`, `send_configs` and `send_configs_from_file`, because a dry run returns `None`
+- `List[str]`: `netconf_capabilities`
+- scrapli `Response`: `send_interactive`
+
+Three things to know:
+
+- The type is correct only for a host that succeeded. For a failed host, `result` holds the error text, so check
+  `multi.failed` first.
+- Nornir types `multi[0]` as a plain Nornir `Result`, so a type checker reports `multi[0].scrapli_response` as an
+  unknown attribute. `multi.scrapli_response` is accepted, with the type `Any`.
+- A task that calls a nornir_scrapli task directly, such as `send_command(task, command="show version")`, receives a
+  `ScrapliResult[str]`, with `result` and `scrapli_response` both typed.
+
+If you reuse a variable for runs with different result types, annotate it with `AggregatedResult`.
+See [Typing the results](https://nornir.readthedocs.io/en/stable/tutorial/task_results.html#Typing-the-results)
+in the Nornir guide.
+
+## Printing structured results
 
 If you would like to continue using `print_result` like "normal" in nornir, but would like to see structured data (if
  available) in the `print_result` output, you can use the nornir_scrapli `print_structured_result` function. This

@@ -3,6 +3,11 @@
 
 ## Standard Installation
 
+nornir_scrapli 1.6.0 requires Python 3.10 or later and Nornir 3.7.0 or later.
+
+**nornir_scrapli 1.6.0 is the last release to support Python 3.10.**
+Upgrade to Python 3.11 or later before installing the next release.
+
 Install the release line that matches your scrapli version:
 
 ```
@@ -13,9 +18,12 @@ pip install "nornir-scrapli>=1,<2"
 pip install "nornir-scrapli>=2,<3"
 ```
 
-Each `1.x` release is also published with a calendar version, such as `2026.10.30`. Without a version constraint,
-`pip install nornir-scrapli` installs the latest calendar version, which uses scrapli v1. Calendar versions will later
-follow `2.x` instead. See [Versioning](versioning.md) for details.
+For [asyncio tasks](asyncio.md) on scrapli v1, install the `asyncio` extra with
+`pip install "nornir-scrapli[asyncio]>=1.6,<2"`.
+
+Each `1.x` release, except pre-releases such as `1.6.0a1`, is also published with a calendar version, such as
+`2026.10.30`. Without a version constraint, `pip install nornir-scrapli` installs the latest calendar version, which
+uses scrapli v1. Calendar versions will later follow `2.x` instead. See [Versioning](versioning.md) for details.
 
 
 ## Installing from a branch

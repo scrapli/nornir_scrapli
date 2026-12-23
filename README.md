@@ -41,6 +41,13 @@ nornir_scrapli -- scrapli's plugin for nornir
 
 MacOS or \*nix<sup>1</sup>, Python 3.10–3.15 (development defaults to Python 3.13)
 
+**nornir_scrapli 1.6.0 is the last release to support Python 3.10.**
+Upgrade to Python 3.11 or later before installing the next release.
+
+nornir_scrapli 1.6.0 requires [Nornir 3.7.0](https://github.com/nornir-automation/nornir/releases/tag/v3.7.0)
+or later. Nornir 3.7 adds typed task results and an asyncio runner. Existing synchronous tasks still work
+with `nr.run()` and the same inventory.
+
 <sup>1</sup> Although many parts of scrapli *do* run on Windows, Windows is not officially supported
 
 
@@ -57,10 +64,10 @@ pip install "nornir-scrapli>=1,<2"
 pip install "nornir-scrapli>=2,<3"
 ```
 
-Each `1.x` release is also published with a calendar version, such as `2026.10.30`. Without a version constraint,
-`pip install nornir-scrapli` installs the latest calendar version, which uses scrapli v1. Calendar versions will later
-follow `2.x` instead. The changelog heading of each release names both versions. See the
-[versioning docs](https://scrapli.github.io/nornir_scrapli/user_guide/versioning) and
+Each `1.x` release, except pre-releases such as `1.6.0a1`, is also published with a calendar version, such as
+`2026.10.30`. Without a version constraint, `pip install nornir-scrapli` installs the latest calendar version, which
+uses scrapli v1. Calendar versions will later follow `2.x` instead. The changelog heading of each release names both
+versions. See the [versioning docs](https://scrapli.github.io/nornir_scrapli/user_guide/versioning) and
 [issue #178](https://github.com/scrapli/nornir_scrapli/issues/178) for details.
 
 See the [docs](https://scrapli.github.io/nornir_scrapli/user_guide/installation) for other installation methods/details.
@@ -80,3 +87,39 @@ command_results = nr.run(task=send_command, command="show version")
 print("send_command result:")
 print(command_results["iosxe-1"].result)
 ```
+
+## Asyncio tasks
+
+Install the optional `asyncssh` transport with the `asyncio` extra:
+
+```bash
+pip install "nornir-scrapli[asyncio]>=1.6,<2"
+```
+
+Use the same `scrapli` and `scrapli_cfg` inventory connection names. Leave
+`extras.transport` unset to use the mode-specific default (`system` for sync,
+`asyncssh` for asyncio), or configure a transport compatible with your chosen mode.
+
+```python
+import asyncio
+
+from nornir import InitNornir
+from nornir_scrapli.async_tasks import send_command
+
+
+async def main():
+    async with InitNornir(
+        config_file="nornir_data/config.yaml",
+        runner={"plugin": "asyncio", "options": {"num_workers": 100}},
+    ) as nr:
+        return await nr.arun(task=send_command, command="show version")
+
+
+results = asyncio.run(main())
+```
+
+Nornir owns connection mode binding: using a synchronous task on an established
+async connection, or the reverse, raises Nornir's `ConnectionModeMismatchError`.
+Use `host.connection_mode(name)` to query it and await `host.aclose_connections()`
+to clean up either or both execution modes. See the
+[asyncio guide](docs/user_guide/asyncio.md) for configuration workflows and cleanup.
