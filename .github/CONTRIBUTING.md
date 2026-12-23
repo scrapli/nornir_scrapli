@@ -3,10 +3,10 @@ Contributing
 
 ## Development setup
 
-Install [uv](https://docs.astral.sh/uv/getting-started/installation/) (CI uses uv 0.12.1),
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/) (CI uses uv 0.14.0),
 clone the repository, and run `uv sync --locked`. uv uses Python 3.13 from
 `.python-version` and downloads it if necessary. Supported runtime versions are Python
-3.10–3.14.
+3.10–3.15.
 
 Dependencies live in `pyproject.toml`; `uv.lock` records the resolved versions. Nox
 creates isolated uv environments and syncs each session from the lockfile.
@@ -19,7 +19,7 @@ make cov                  # HTML coverage
 uv run --locked --only-group nox nox  # default checks on Python 3.13
 
 # Full supported Python matrix
-uv python install 3.10 3.11 3.12 3.13 3.14
+uv python install 3.10 3.11 3.12 3.13 3.14 3.15
 uv run --locked --only-group nox nox -s unit_tests
 
 # Documentation and distributions
@@ -57,7 +57,7 @@ these artifacts with `uv publish`.
 
 Pushes and pull requests run the unit tests on every supported Python version on Linux only.
 While GitHub-hosted macOS runner capacity is limited, the unit tests with locked dependencies
-run on macOS every Saturday at 10:17 UTC, on Python 3.10 and 3.14, for `main`, `develop-v1`
+run on macOS every Saturday at 10:17 UTC, on Python 3.10 and 3.15, for `main`, `develop-v1`
 and `develop`. To run them at another time, start the `Weekly macOS tests` workflow manually.
 
 Thanks for thinking about contributing to nornir_scrapli! Contributions are not expected, but are quite welcome.

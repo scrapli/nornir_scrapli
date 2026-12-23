@@ -37,7 +37,7 @@ nornir_scrapli -- scrapli's plugin for nornir
 
 ## Requirements
 
-Python 3.10–3.14 and `scrapli>=2026.10.8` (development defaults to Python 3.13).
+Python 3.10–3.15 and `scrapli>=2026.10.8` (development defaults to Python 3.13).
 Native wheels support Linux x86_64/aarch64 (glibc/musl) and macOS Apple silicon.
 Windows and Intel macOS are unsupported.
 
