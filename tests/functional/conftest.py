@@ -18,6 +18,7 @@ from fakenos.plugins.servers.ssh_server_paramiko import ParamikoSshServer
 from paramiko import SSHException
 from scrapli import Cli
 
+from functional import config_script
 from functional.constants import (
     AUTH_FAILURE_HOST,
     HEALTHY_REPLICAS,
@@ -268,6 +269,7 @@ def fake_nos_lab(tmp_path_factory: pytest.TempPathFactory, _lab_threads) -> Iter
                 return _LabServer(lab_threads=_lab_threads, **kwargs)
 
             net.servers_plugins["ParamikoSshServer"] = server_factory
+            net.shell_plugins["CMDShell"] = config_script.ScriptedShell
         try:
             net.start()
             _wait_ready(net)
@@ -420,3 +422,26 @@ def healthy_nornir(functional_nornir: Nornir) -> Nornir:
 @pytest.fixture
 def healthy_platform_nornir(functional_nornir: Nornir, platform: str) -> Nornir:
     return functional_nornir.filter(role="healthy", platform=platform)
+
+
+@pytest.fixture
+def config_nornir(healthy_platform_nornir: Nornir) -> Iterator[Nornir]:
+    """One healthy host with an open connection, a clean script and an empty command log."""
+    nr = healthy_platform_nornir.filter(name=min(healthy_platform_nornir.inventory.hosts))
+    config_script.reset()
+    try:
+        host = next(iter(nr.inventory.hosts.values()))
+        host.get_connection("scrapli", nr.config)
+        # Opening the connection sends the startup commands; tests view only their own.
+        config_script.reset()
+        yield nr
+    finally:
+        # Closing writes `exit` without waiting for the device. Wait until the device has
+        # received it, so that it is not recorded in the log of the next test.
+        name = next(iter(nr.inventory.hosts))
+        exits = config_script.sent(name).count("exit")
+        nr.close_connections(on_good=True, on_failed=False)
+        deadline = time.monotonic() + 3
+        while config_script.sent(name).count("exit") == exits and time.monotonic() < deadline:
+            time.sleep(0.02)
+        config_script.reset()

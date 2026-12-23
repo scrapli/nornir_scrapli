@@ -2213,6 +2213,15 @@ wheels = [
 ]
 
 [[package]]
+name = "nornir-operations"
+version = "0.1.0"
+source = { git = "https://github.com/nornir-automation/nornir-operations?rev=f8c33f6#f8c33f6508905e051a87586e2d55b382439d3b96" }
+dependencies = [
+    { name = "nornir" },
+    { name = "pydantic" },
+]
+
+[[package]]
 name = "nornir-scrapli"
 source = { editable = "." }
 dependencies = [
@@ -2251,10 +2260,14 @@ genie = [
     { name = "genie", marker = "python_full_version < '3.15' and sys_platform != 'win32'" },
     { name = "pyats", marker = "python_full_version < '3.15' and sys_platform != 'win32'" },
 ]
+operations = [
+    { name = "nornir-operations" },
+]
 
 [package.dev-dependencies]
 dev = [
     { name = "mypy" },
+    { name = "nornir-operations" },
     { name = "nox" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
@@ -2267,6 +2280,7 @@ docs = [
 ]
 functional = [
     { name = "fakenos", marker = "python_full_version >= '3.11'" },
+    { name = "nornir-operations" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
     { name = "pytest-cov" },
@@ -2280,6 +2294,7 @@ nox = [
     { name = "nox" },
 ]
 test = [
+    { name = "nornir-operations" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
     { name = "pytest-cov" },
@@ -2299,6 +2314,7 @@ requires-dist = [
     { name = "mkdocstrings", extras = ["python"], marker = "extra == 'docs'", specifier = ">=0.19.0,<2.0.0" },
     { name = "mypy", marker = "extra == 'dev'", specifier = ">1.0.0,<2.0.0" },
     { name = "nornir", specifier = ">=3.7.0b1" },
+    { name = "nornir-operations", marker = "extra == 'operations'", git = "https://github.com/nornir-automation/nornir-operations?rev=f8c33f6" },
     { name = "nornir-utils", specifier = ">=0.1.0" },
     { name = "nox", marker = "extra == 'dev'", specifier = ">=2025.2.9" },
     { name = "ntc-templates", specifier = ">=1.1.0" },
@@ -2314,11 +2330,12 @@ requires-dist = [
     { name = "textfsm", specifier = ">=1.1.0" },
     { name = "types-pyyaml", marker = "extra == 'dev'", specifier = ">=6.0" },
 ]
-provides-extras = ["dev", "docs", "genie"]
+provides-extras = ["dev", "docs", "genie", "operations"]
 
 [package.metadata.requires-dev]
 dev = [
     { name = "mypy", specifier = ">1.0.0,<2.0.0" },
+    { name = "nornir-operations", git = "https://github.com/nornir-automation/nornir-operations?rev=f8c33f6" },
     { name = "nox", specifier = ">=2025.2.9" },
     { name = "pytest", specifier = ">=8.2.0,<9.0.0" },
     { name = "pytest-asyncio", specifier = ">=1.2.0,<2.0.0" },
@@ -2329,6 +2346,7 @@ dev = [
 docs = [{ name = "nornir-scrapli", extras = ["docs"] }]
 functional = [
     { name = "fakenos", marker = "python_full_version >= '3.11'", specifier = ">=1.2.1" },
+    { name = "nornir-operations", git = "https://github.com/nornir-automation/nornir-operations?rev=f8c33f6" },
     { name = "pytest", specifier = ">=8.2.0,<9.0.0" },
     { name = "pytest-asyncio", specifier = ">=1.2.0,<2.0.0" },
     { name = "pytest-cov", specifier = ">=3.0.0,<5.0.0" },
@@ -2340,6 +2358,7 @@ lint = [
 ]
 nox = [{ name = "nox", specifier = ">=2025.2.9" }]
 test = [
+    { name = "nornir-operations", git = "https://github.com/nornir-automation/nornir-operations?rev=f8c33f6" },
     { name = "pytest", specifier = ">=8.2.0,<9.0.0" },
     { name = "pytest-asyncio", specifier = ">=1.2.0,<2.0.0" },
     { name = "pytest-cov", specifier = ">=3.0.0,<5.0.0" },

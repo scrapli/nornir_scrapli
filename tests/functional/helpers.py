@@ -38,6 +38,12 @@ def clock(_device, *, base_prompt, current_prompt, command):
     return expected_clock_output(base_prompt)
 
 
+def _leave_shell(_device, *, base_prompt, current_prompt, command):
+    if current_prompt == f"{base_prompt}%":
+        return {"output": "", "new_prompt": f"{base_prompt}>"}
+    return True
+
+
 def commands_for(platform):
     low = "{base_prompt}>"
     privileged = "{base_prompt}#"
@@ -82,11 +88,17 @@ def commands_for(platform):
         },
     }
     commands.update({line: {"output": "", "prompt": config} for line in CONFIG_LINES})
+    # Mode changes of the platform definitions in scrapli, used by the configuration
+    # Operations. ScriptedShell records these commands like any other.
     if platform == "juniper_junos":
+        shell = "{base_prompt}%"
         commands.update(
             {
                 "configure": {"output": "", "prompt": low, "new_prompt": config},
                 "exit configuration-mode": {"output": "", "prompt": config, "new_prompt": low},
+                "start shell": {"output": "", "prompt": low, "new_prompt": shell},
+                # "exit" in the shell returns to exec mode; anywhere else it closes the session.
+                "exit": {"output": _leave_shell, "prompt": [low, privileged, config, shell]},
             }
         )
         startup = (
@@ -101,6 +113,28 @@ def commands_for(platform):
                 "end": {"output": "", "prompt": config, "new_prompt": privileged},
             }
         )
+        if platform == "arista_eos":
+            session = "{base_prompt}(config-s-nornir)#"
+            commands.update(
+                {
+                    "configure session nornir_scrapli_test": {
+                        "output": "",
+                        "prompt": privileged,
+                        "new_prompt": session,
+                    },
+                    "end": {"output": "", "prompt": [config, session], "new_prompt": privileged},
+                }
+            )
+        if platform in ("cisco_iosxe", "cisco_nxos"):
+            tcl = "{base_prompt}(tcl)#" if platform == "cisco_iosxe" else "{base_prompt}-tcl#"
+            commands.update(
+                {
+                    "tclsh": {"output": "", "prompt": privileged, "new_prompt": tcl},
+                    "tclquit": {"output": "", "prompt": tcl, "new_prompt": privileged},
+                }
+            )
+        if platform == "cisco_iosxr":
+            commands["abort"] = {"output": "", "prompt": config, "new_prompt": privileged}
         if platform != "cisco_iosxr":
             commands.update(
                 {
