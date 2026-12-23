@@ -21,8 +21,9 @@ With nornir_scrapli you simply install this package along side "regular" Nornir,
 from nornir_scrapli.tasks import send_command
 ```
 
-As soon as a nornir_scrapli task is imported, it (`nornir_scrapli`) will register as a connection, and things should
- work as normal from there!
+`InitNornir` and `AInitNornir` discover the installed connection plugins automatically. If you construct
+`Nornir` directly, register `ScrapliCore` and `ScrapliConfig` with `CapabilityConnectionPluginRegister` and
+`ScrapliNetconf` with `ConnectionPluginRegister`.
 
 The last important difference with nornir_scrapli is that in addition to the "normal" data in the Nornir Result
  object, nornir_scrapli also assigns the scrapli `Response` object (or list of `Response` objects) to the
@@ -38,8 +39,10 @@ The last important difference with nornir_scrapli is that in addition to the "no
 
 ## Typed Results
 
-From 1.6.0b1, each task declares the type of its result, so your type checker and your editor know the type of
-`result` after `nr.run()`, `nr.arun()` and `task.run()`. This requires Nornir 3.7.0b1 or later.
+In nornir_scrapli 1.6.0, each task declares the type of its result. With Nornir 3.7.0 or later, your editor
+and type checker can infer the type of `result` after `nr.run()`, `nr.arun()`, `task.run()` and `task.arun()`.
+
+We recommend using the latest version of `mypy` or `ty` to check task results.
 
 ```python
 from nornir_scrapli.tasks import send_command
@@ -67,8 +70,11 @@ Three things to know:
 - A task that calls a nornir_scrapli task directly, such as `send_command(task, command="show version")`, receives a
   `ScrapliResult[str]`, with `result` and `scrapli_response` both typed.
 
-For the rules that Nornir applies, view the
-[Nornir 3.7 pre-release guide](https://github.com/nornir-automation/nornir/blob/v3.7.0b1/docs/upgrading/testing_3_7_prereleases.rst).
+If you reuse a variable for runs with different result types, annotate it with `AggregatedResult`.
+See [Typing the results](https://nornir.readthedocs.io/en/stable/tutorial/task_results.html#Typing-the-results)
+in the Nornir guide.
+
+## Printing structured results
 
 If you would like to continue using `print_result` like "normal" in nornir, but would like to see structured data (if
  available) in the `print_result` output, you can use the nornir_scrapli `print_structured_result` function. This

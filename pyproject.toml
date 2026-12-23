@@ -9,7 +9,7 @@ license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.10"
 dependencies = [
-    "nornir>=3.7.0b1",
+    "nornir>=3.7.0",
     "nornir_utils>=0.1.0",
     "ntc_templates>=1.1.0",
     # scrapli 2.0 (2026.10.3 and later, including the 2026.2.22rc1+ pre-releases) is not supported yet
@@ -117,6 +117,15 @@ lint = [
 docs = [
     "nornir_scrapli[docs]",
 ]
+
+[tool.uv]
+# Nox tests the installed wheel. Rebuild it when the source or dynamic version changes.
+cache-keys = [
+    { file = "pyproject.toml" },
+    { file = "README.md" },
+    { file = "nornir_scrapli/**/*.py" },
+]
+
 [tool.hatch.version]
 path = "nornir_scrapli/__init__.py"
 
@@ -125,7 +134,7 @@ path = "nornir_scrapli/__init__.py"
 calver-line = 1
 # Calendar version of the next release on this branch, such as "2026.10.30".
 # Empty for a pre-release, such as "1.6.0a1", and on a branch whose major version is not calver-line.
-calver = ""
+calver = "2026.12.23"
 
 [tool.hatch.build.targets.wheel]
 packages = ["nornir_scrapli"]
