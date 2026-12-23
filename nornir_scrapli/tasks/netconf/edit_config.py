@@ -1,6 +1,6 @@
 """Edit NETCONF configuration with optional diff and candidate discard."""
 
-from typing import Any, Dict, Optional, Union
+from typing import Optional, Union
 
 from scrapli import Netconf
 from scrapli.exceptions import OperationException
@@ -9,13 +9,16 @@ from scrapli.netconf import DatastoreType, DefaultOperation, ErrorOption, TestOp
 from scrapli.netconf_result import Result as NetconfResult
 
 from nornir.core.task import Task
+from nornir_scrapli.cleanup import cleanup_options
 from nornir_scrapli.helper import diff_xml_text, to_datastore
 from nornir_scrapli.result import ScrapliResult
 
 
-def _discard_error(connection: Netconf, options: Dict[str, Any]) -> Optional[Exception]:
+def _discard_error(connection: Netconf, operation_timeout_ns: Optional[int]) -> Optional[Exception]:
     try:
-        if connection.discard(**options).failed:
+        with cleanup_options(connection, operation_timeout_ns) as options:
+            reply = connection.discard(**options)
+        if reply.failed:
             return OperationException("Failed to discard candidate changes")
     except Exception as exc:
         return exc
@@ -71,6 +74,8 @@ def netconf_edit_config(
     A dry run with any other target fails before sending anything, because changes to the
     running or startup datastore take effect at once and cannot be discarded.
 
+    A cancellation can interrupt the edit, but not the discard that follows it.
+
     Args:
         task: Nornir task.
         config: Configuration XML.
@@ -80,7 +85,8 @@ def netconf_edit_config(
         default_operation: Default edit operation.
         test_option: Native testing option.
         error_option: Native error handling option.
-        operation_timeout_ns: Operation timeout in nanoseconds.
+        operation_timeout_ns: Operation timeout in nanoseconds. 0 limits the discard to 10
+            seconds, because a cancellation cannot interrupt it.
         cancel: Native cancellation context.
 
     Returns:
@@ -122,5 +128,5 @@ def netconf_edit_config(
     except Exception as exc:
         error = exc
     finally:
-        cleanup_error = _discard_error(connection, options) if dry else None
+        cleanup_error = _discard_error(connection, operation_timeout_ns) if dry else None
     return _finish_edit(task, response, error, cleanup_error, dry, diff_result)

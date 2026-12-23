@@ -1,6 +1,6 @@
 """Nornir lifecycle adapters for scrapli v2 CLI and NETCONF connections."""
 
-import asyncio
+from contextlib import suppress
 from typing import Any, Dict, FrozenSet, Optional, Union
 
 from scrapli import Cli, Netconf
@@ -8,6 +8,7 @@ from scrapli.exceptions import OptionsException
 
 from nornir.core.configuration import Config
 from nornir.core.plugins.connections import ConnectionCapability
+from nornir_scrapli.cleanup import finish_cleanup
 from nornir_scrapli.connection_options import build_connection_options
 from nornir_scrapli.exceptions import NornirScrapliInvalidOptions, NornirScrapliInvalidPlatform
 
@@ -27,26 +28,25 @@ Driver = Union[Cli, Netconf]
 async def _release_partial_open(connection: Driver) -> None:
     """Release a driver whose asynchronous open failed or was cancelled.
 
-    Scrapli frees the driver itself only when the native open call raises. A failed,
-    timed out or cancelled wait for the open result leaves it allocated. Cleanup runs
-    shielded so that a repeated cancellation cannot leak the driver, and its own errors
-    are suppressed so that the original exception propagates.
+    Scrapli frees the driver and clears ``ptr`` itself only when the native open call
+    raises; closing a freed driver aborts the Python process. A failed, timed out or
+    cancelled wait for the open result leaves the driver allocated. A cancellation is raised
+    after the driver is closed. Errors of the cleanup are suppressed so that the original
+    exception propagates.
 
     Args:
         connection: Native driver that did not finish opening.
+
+    Returns:
+        N/A
+
+    Raises:
+        N/A
     """
     if connection.ptr is None:
         return
-    cleanup = asyncio.ensure_future(connection.close_async(force=True))
-    while not cleanup.done():
-        try:
-            await asyncio.shield(cleanup)
-        except asyncio.CancelledError:  # noqa: PERF203
-            continue
-        except Exception:
-            break
-    if not cleanup.cancelled():
-        cleanup.exception()
+    with suppress(Exception):
+        await finish_cleanup(connection.close_async(force=True))
 
 
 class _ScrapliConnection:
@@ -65,8 +65,14 @@ class _ScrapliConnection:
     def get_capabilities(self) -> FrozenSet[ConnectionCapability]:
         """Declare that the connection can be opened in sync or asyncio mode.
 
+        Args:
+            N/A
+
         Returns:
             Both Nornir connection capabilities.
+
+        Raises:
+            N/A
         """
         return CAPABILITIES
 
@@ -102,6 +108,12 @@ class _ScrapliConnection:
             platform: Scrapli definition or NAPALM alias.
             extras: Native option sections.
             configuration: Nornir configuration.
+
+        Returns:
+            N/A
+
+        Raises:
+            N/A
         """
         connection = self._build(
             hostname, username, password, port, platform, extras, configuration
@@ -132,6 +144,12 @@ class _ScrapliConnection:
             platform: Scrapli definition or NAPALM alias.
             extras: Native option sections.
             configuration: Nornir configuration.
+
+        Returns:
+            N/A
+
+        Raises:
+            N/A
         """
         connection = self._build(
             hostname, username, password, port, platform, extras, configuration
@@ -144,7 +162,17 @@ class _ScrapliConnection:
         self.connection = connection
 
     def close(self) -> None:
-        """Close a connection opened in sync mode; safe to call more than once."""
+        """Close a connection opened in sync mode; safe to call more than once.
+
+        Args:
+            N/A
+
+        Returns:
+            N/A
+
+        Raises:
+            N/A
+        """
         if self.connection is None:
             return
         self.connection.close()
@@ -154,6 +182,15 @@ class _ScrapliConnection:
         """Close a connection opened in asyncio mode; safe to call more than once.
 
         The connection stays set when closing fails, so the close can be retried.
+
+        Args:
+            N/A
+
+        Returns:
+            N/A
+
+        Raises:
+            N/A
         """
         if self.connection is None:
             return

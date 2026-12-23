@@ -215,3 +215,52 @@ def test_custom_definition_without_config_mode(nornir, monkeypatch, make_cli_res
     result = nornir.run(task=send_configs, configs=["a"], dry_run=True)["sea-ios-1"][0]
     assert result.failed is True
     assert calls == ["configuration", "cli"]
+
+
+def test_token_cancelled_during_dry_run_restores_mode(nornir, monkeypatch, make_cli_result):
+    from scrapli.exceptions import CancelledException
+    from scrapli.ffi_types import Cancel
+
+    from nornir_scrapli.tasks import send_configs
+
+    token = Cancel()
+    calls = []
+
+    def enter(self, requested_mode, cancel=None, **kwargs):
+        if cancel is not None and cancel.cancelled:
+            raise CancelledException
+        calls.append(requested_mode)
+        token.cancel()
+        return make_cli_result()
+
+    monkeypatch.setattr(Cli, "open", lambda self: None)
+    monkeypatch.setattr(Cli, "get_prompt", lambda self, **kw: make_cli_result([""], ["router>"]))
+    monkeypatch.setattr(Cli, "enter_mode", enter)
+    result = nornir.run(task=send_configs, configs=["a"], dry_run=True, cancel=token)
+    assert isinstance(result["sea-ios-1"][0].exception, CancelledException)
+    assert calls == ["configuration", "exec"]
+
+
+def test_dry_run_mode_changes_without_time_limit_are_stopped(nornir, monkeypatch, make_cli_result):
+    import time
+
+    from scrapli.exceptions import CancelledException, TimeoutException
+
+    from nornir_scrapli.tasks import send_configs
+
+    calls = []
+
+    def enter(self, requested_mode, cancel, **kwargs):
+        calls.append(requested_mode)
+        deadline = time.monotonic() + 5
+        while not cancel.cancelled and time.monotonic() < deadline:
+            time.sleep(0.01)
+        raise CancelledException
+
+    monkeypatch.setattr("nornir_scrapli.cleanup.CLEANUP_TIMEOUT_S", 0.05)
+    monkeypatch.setattr(Cli, "open", lambda self: None)
+    monkeypatch.setattr(Cli, "get_prompt", lambda self, **kw: make_cli_result([""], ["router>"]))
+    monkeypatch.setattr(Cli, "enter_mode", enter)
+    result = nornir.run(task=send_configs, configs=["a"], dry_run=True, operation_timeout_ns=0)
+    assert isinstance(result["sea-ios-1"][0].exception, TimeoutException)
+    assert calls == ["configuration", "exec"]

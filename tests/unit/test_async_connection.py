@@ -3,6 +3,7 @@ import asyncio
 import pytest
 from conftest import asyncify
 from scrapli import Cli, Netconf
+from scrapli.exceptions import FFIException
 
 from nornir.core.exceptions import ConnectionModeMismatchError
 from nornir_scrapli.connection import ScrapliCore, ScrapliNetconf
@@ -92,6 +93,59 @@ async def test_failed_aopen_without_driver_skips_cleanup(monkeypatch):
     with pytest.raises(OSError):
         await ScrapliCore().aopen("router", None, None, None, None)
     assert closed == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "plugin,driver,mapping",
+    [(ScrapliCore, Cli, "cli_mapping"), (ScrapliNetconf, Netconf, "netconf_mapping")],
+)
+async def test_failed_native_open_does_not_close_freed_driver(monkeypatch, plugin, driver, mapping):
+    """Scrapli allocates and frees the native driver for real; only the open call fails."""
+    freed, closed = [], []
+    native_open, native_free = driver._open, driver._free
+
+    def refuse(**kwargs):
+        raise FFIException("failed submitting open operation")
+
+    def open_(self, **kwargs):
+        monkeypatch.setattr(getattr(self.ffi_mapping, mapping), "open", refuse)
+        native_open(self, **kwargs)
+
+    def free(self):
+        freed.append(self.ptr)
+        native_free(self)
+
+    monkeypatch.setattr(driver, "_open", open_)
+    monkeypatch.setattr(driver, "_free", free)
+    monkeypatch.setattr(driver, "close_async", asyncify(lambda self, **kw: closed.append(self.ptr)))
+    with pytest.raises(FFIException, match="failed submitting"):
+        await plugin().aopen("router", "user", "secret", None, None)
+    assert len(freed) == 1
+    assert closed == []
+
+
+@pytest.mark.asyncio
+async def test_cancellation_while_releasing_failed_open_propagates(monkeypatch):
+    closing, closed = asyncio.Event(), []
+
+    async def open_async(self):
+        self.ptr = object()
+        raise OSError("refused")
+
+    async def close_async(self, force=False):
+        closing.set()
+        await asyncio.sleep(0.05)
+        closed.append(force)
+
+    monkeypatch.setattr(Cli, "open_async", open_async)
+    monkeypatch.setattr(Cli, "close_async", close_async)
+    opening = asyncio.ensure_future(ScrapliCore().aopen("router", None, None, None, None))
+    await closing.wait()
+    opening.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await opening
+    assert closed == [True]
 
 
 @pytest.mark.asyncio

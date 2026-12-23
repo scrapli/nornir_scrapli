@@ -1,7 +1,9 @@
+import asyncio
+
 import pytest
 from conftest import asyncify
 from scrapli import Netconf
-from scrapli.exceptions import OperationException
+from scrapli.exceptions import CancelledException, OperationException, TimeoutException
 from scrapli.ffi_types import Cancel
 from scrapli.netconf import DatastoreType
 
@@ -174,3 +176,31 @@ async def test_datastore_names_accepted_as_strings(async_nornir, monkeypatch, ma
     ][0]
     assert result.exception is None
     assert calls[0]["target"] is DatastoreType.CANDIDATE
+
+
+@pytest.mark.asyncio
+async def test_dry_run_discard_without_time_limit_is_stopped(
+    async_nornir, monkeypatch, make_netconf_result
+):
+    async def discard(self, cancel, **kwargs):
+        for _ in range(500):
+            if cancel.cancelled:
+                break
+            await asyncio.sleep(0.01)
+        raise CancelledException
+
+    monkeypatch.setattr("nornir_scrapli.cleanup.CLEANUP_TIMEOUT_S", 0.05)
+    monkeypatch.setattr(
+        Netconf, "edit_config_async", asyncify(lambda self, **kw: make_netconf_result())
+    )
+    monkeypatch.setattr(Netconf, "discard_async", discard)
+    result = (
+        await async_nornir.arun(
+            task=async_tasks.netconf_edit_config,
+            config="<config/>",
+            dry_run=True,
+            target=DatastoreType.CANDIDATE,
+            operation_timeout_ns=0,
+        )
+    )["sea-ios-1"][0]
+    assert isinstance(result.exception, TimeoutException)

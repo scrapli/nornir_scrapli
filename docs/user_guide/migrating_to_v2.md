@@ -1,12 +1,13 @@
 # Migrating to scrapli v2
 
-This release uses `scrapli>=2026.10.8` and its native `Cli` and `Netconf` connections.
+This release uses `scrapli>=2026.11.11` and its native `Cli` and `Netconf` connections.
 Task names and Nornir script structure stay the same. Update inventory extras and task
 arguments before upgrading. The `1.x` line (`nornir-scrapli>=1,<2`) keeps
 scrapli v1 support; see [Versioning](versioning.md).
 
 The first v2 release, `2026.10.3`, lacks the public NETCONF capabilities accessor.
-`2026.10.8` is the earliest release supporting the complete task surface.
+`2026.11.11` is the earliest release that supports every task and does not abort the Python
+process when nornir_scrapli cleans up after a connection that failed to open.
 
 ## Installation and removed integrations
 
