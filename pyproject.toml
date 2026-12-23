@@ -9,7 +9,7 @@ license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.10"
 dependencies = [
-    "nornir>=3.7.0b1",
+    "nornir>=3.7.0",
     "nornir_utils>=0.1.0",
     "ntc_templates>=1.1.0",
     "scrapli>=2026.11.11",
@@ -55,7 +55,7 @@ Docs = "https://scrapli.github.io/nornir_scrapli/"
 
 [project.entry-points."nornir.plugins.capability_connections"]
 scrapli = "nornir_scrapli.connection:ScrapliCore"
-scrapli_netconf= "nornir_scrapli.connection:ScrapliNetconf"
+scrapli_netconf = "nornir_scrapli.connection:ScrapliNetconf"
 
 [project.optional-dependencies]
 dev = [
@@ -109,6 +109,11 @@ lint = [
 docs = [
     "nornir_scrapli[docs]",
 ]
+
+[tool.uv]
+# Nox installs a wheel. Invalidate it when the source or dynamic version changes.
+cache-keys = [{file = "pyproject.toml"}, {file = "README.md"}, {file = "nornir_scrapli/**/*.py"}]
+
 [tool.hatch.version]
 path = "nornir_scrapli/__init__.py"
 

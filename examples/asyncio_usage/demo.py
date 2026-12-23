@@ -9,7 +9,7 @@ from nornir.core.task import Result, Task
 from nornir_scrapli.async_tasks import send_command, send_configs
 
 
-async def check_and_configure(task: Task) -> Result:
+async def check_and_configure(task: Task) -> Result[str]:
     """Run a command and test a configuration change as a dry run.
 
     Args:

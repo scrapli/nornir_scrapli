@@ -53,7 +53,7 @@ DRY_RUN_EDIT = {
 def dry_run_connections(monkeypatch):
     for driver in (Cli, Netconf):
         monkeypatch.setattr(driver, "open_async", asyncify(lambda self: None))
-        monkeypatch.setattr(driver, "close_async", asyncify(lambda self: None))
+        monkeypatch.setattr(driver, "close_async", asyncify(lambda self, **kwargs: None))
     monkeypatch.setattr(
         "nornir_scrapli.async_tasks.core.mode.get_current_mode",
         asyncify(lambda *args: "privileged_exec"),
@@ -69,7 +69,7 @@ async def test_concurrent_subtasks_share_one_open(async_nornir, monkeypatch):
         await asyncio.sleep(0)
 
     monkeypatch.setattr(Cli, "open_async", open_async)
-    monkeypatch.setattr(Cli, "close_async", asyncify(lambda self: None))
+    monkeypatch.setattr(Cli, "close_async", asyncify(lambda self, **kwargs: None))
 
     async def get_twice(task):
         return await asyncio.gather(
@@ -87,7 +87,7 @@ async def test_concurrent_subtasks_share_one_open(async_nornir, monkeypatch):
 @pytest.mark.asyncio
 async def test_per_host_timeout_stops_task_and_keeps_connection(nornir, monkeypatch):
     monkeypatch.setattr(Cli, "open_async", asyncify(lambda self: None))
-    monkeypatch.setattr(Cli, "close_async", asyncify(lambda self: None))
+    monkeypatch.setattr(Cli, "close_async", asyncify(lambda self, **kwargs: None))
     monkeypatch.setattr(Cli, "send_input_async", hang)
     nr = nornir.with_runner(AsyncioRunner(num_workers=2, per_host_timeout=0.05))
     host = nr.inventory.hosts["sea-ios-1"]
@@ -109,7 +109,7 @@ async def test_per_host_timeout_during_open_releases_driver(nornir, monkeypatch)
         self.ptr = object()
         await asyncio.sleep(30)
 
-    async def close_async(self, force=False):
+    async def close_async(self, force=False, **kwargs):
         closed.append(force)
         self.ptr = None
 

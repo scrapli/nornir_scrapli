@@ -3,13 +3,8 @@
 nornir_scrapli can run every task on Nornir's asyncio runner. Each host's device I/O
 then runs as a coroutine on one event loop instead of in a thread per host.
 
-!!! warning
-    Asyncio support requires Nornir 3.7.0b1 or later. Nornir 3.7 adds the asyncio runner
-    and capability-aware connection plugins
-    ([nornir-automation/nornir#1111](https://github.com/nornir-automation/nornir/pull/1111)).
-    Nornir 3.7.0b1 is a pre-release, and its new APIs can still change. `uv` selects a
-    pre-release of a transitive dependency only when asked: add `--prerelease=allow`, or
-    add `nornir>=3.7.0b1` to the requirements of your own project.
+Nornir 3.7.0 or later is required for both synchronous and asynchronous tasks.
+The same connection plugins support both modes.
 
 
 ## Configure the runner
@@ -46,7 +41,7 @@ from nornir.core.task import Result, Task
 from nornir_scrapli.async_tasks import send_command
 
 
-async def show_version(task: Task) -> Result:
+async def show_version(task: Task) -> Result[str]:
     version = await task.arun(send_command, command="show version")
     return Result(host=task.host, result=version.result)
 
@@ -62,8 +57,9 @@ asyncio.run(main())
 ```
 
 `AInitNornir` takes the same arguments as `InitNornir` and returns the same `Nornir`
-object. It loads the inventory without blocking the event loop. `InitNornir` also works
-in an async application, but it blocks the event loop while the inventory loads.
+object. It loads the inventory asynchronously. Reading the configuration file, setting
+up logging, importing plugins and constructing the runner still run on the event loop
+thread.
 
 Leaving the `async with` block closes every connection that is still open. Without
 it, call `await nr.aclose_connections(on_good=True, on_failed=True)`.
@@ -72,7 +68,7 @@ Nornir rejects an async task passed to `nr.run` and a sync task passed to `nr.ar
 Inside an async task, `task.run(sync_task)` still works, but it blocks the event loop
 until it returns.
 
-See [examples/asyncio_usage](https://github.com/scrapli/nornir_scrapli/tree/main/examples/asyncio_usage)
+See [examples/asyncio_usage](https://github.com/scrapli/nornir_scrapli/tree/develop/examples/asyncio_usage)
 for a complete example.
 
 
@@ -108,10 +104,11 @@ runner:
     timeout: 600
 ```
 
-A host that exceeds a limit stops at the scrapli call that its task is awaiting. Its
-result is failed and its exception is `TaskTimeoutError`. The other hosts are not
-affected. `await nr.asubmit(...)` returns a handle that can cancel a run; the result of
-each cancelled host has the exception `TaskCancelledError`. Both exceptions are in
+A per-host timeout interrupts only that host. A run timeout stops all unfinished
+hosts, including those still waiting for a worker. Each timed-out host has a failed
+result with a `TaskTimeoutError`. To cancel a run, get a handle with
+`handle = await nr.asubmit(...)` and call `handle.cancel()`. Each cancelled host
+has a `TaskCancelledError`. Both exceptions are in
 `nornir.core.exceptions` and are subclasses of `BaseException`, not of `Exception`.
 
 When a time limit or a cancellation stops a task:
@@ -138,9 +135,11 @@ task, in the sync tasks and in the async tasks.
 The time limits are separate from the scrapli `operation_timeout_ns` task parameter,
 which limits one scrapli operation and raises a scrapli exception.
 
-The sync tasks in `nornir_scrapli.tasks` accept the same runner options on the threaded
-and serial runners. Nornir checks the limits only at the start of each subtask and at
-`task.checkpoint()` calls, so a sync scrapli call that has started always finishes.
+The threaded and serial runners accept the same timeout options for synchronous
+tasks. Nornir delivers cancellation at task checkpoints. A synchronous scrapli
+call already in progress keeps running. The threaded runner can report a timeout
+and return while that call still holds its worker slot. Set a scrapli operation
+timeout to limit the device call itself.
 
 
 ## Behavior that differs from what you might expect
@@ -158,5 +157,9 @@ and serial runners. Nornir checks the limits only at the start of each subtask a
   uses scrapli's sync `write_and_return`, because scrapli v2 has no async version of
   it. The write passes the input to the scrapli driver and does not wait for a reply.
 - **Failed or cancelled opens** close the partly opened scrapli driver before the error
-  reaches the task. A failed close leaves the connection open in Nornir, so the close
-  can be retried.
+  reaches the task.
+- **Closing a connection** removes it from the Nornir host before the driver closes.
+  If closing fails or is cancelled, the next request opens a new connection. You cannot
+  retry the old close through the host. For an asyncio connection, the plugin waits
+  for the close to finish or time out before propagating cancellation. The close uses
+  a 10-second limit when the session operation timeout is disabled.

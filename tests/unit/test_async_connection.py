@@ -3,9 +3,10 @@ import asyncio
 import pytest
 from conftest import asyncify
 from scrapli import Cli, Netconf
-from scrapli.exceptions import FFIException
+from scrapli.exceptions import CancelledException, FFIException, TimeoutException
 
 from nornir.core.exceptions import ConnectionModeMismatchError
+from nornir_scrapli import cleanup
 from nornir_scrapli.connection import ScrapliCore, ScrapliNetconf
 
 
@@ -20,7 +21,9 @@ async def test_aopen_builds_same_driver_as_open(monkeypatch):
     calls = []
     monkeypatch.setattr(Cli, "open", lambda self: calls.append("open"))
     monkeypatch.setattr(Cli, "open_async", asyncify(lambda self: calls.append("open_async")))
-    monkeypatch.setattr(Cli, "close_async", asyncify(lambda self: calls.append("close_async")))
+    monkeypatch.setattr(
+        Cli, "close_async", asyncify(lambda self, **kwargs: calls.append("close_async"))
+    )
     sync_plugin, async_plugin = ScrapliCore(), ScrapliCore()
     args = ("router", "user", "secret", None, "ios", {"transport": {"kind": "telnet"}})
     sync_plugin.open(*args)
@@ -53,7 +56,7 @@ async def test_failed_aopen_releases_partial_driver(monkeypatch, failure):
         self.ptr = object()
         raise failure
 
-    async def close_async(self, force=False):
+    async def close_async(self, force=False, **kwargs):
         closed.append(force)
         self.ptr = None
 
@@ -72,7 +75,7 @@ async def test_failed_aopen_cleanup_error_keeps_original(monkeypatch):
         self.ptr = object()
         raise OSError("refused")
 
-    async def close_async(self, force=False):
+    async def close_async(self, force=False, **kwargs):
         raise RuntimeError("cleanup failed")
 
     monkeypatch.setattr(Cli, "open_async", open_async)
@@ -133,7 +136,7 @@ async def test_cancellation_while_releasing_failed_open_propagates(monkeypatch):
         self.ptr = object()
         raise OSError("refused")
 
-    async def close_async(self, force=False):
+    async def close_async(self, force=False, **kwargs):
         closing.set()
         await asyncio.sleep(0.05)
         closed.append(force)
@@ -149,10 +152,10 @@ async def test_cancellation_while_releasing_failed_open_propagates(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_failed_aclose_can_be_retried(monkeypatch):
+async def test_failed_aclose_can_be_retried_on_plugin_directly(monkeypatch):
     attempts = []
 
-    async def close_async(self):
+    async def close_async(self, **kwargs):
         attempts.append(True)
         if len(attempts) == 1:
             raise OSError("close failed")
@@ -170,12 +173,74 @@ async def test_failed_aclose_can_be_retried(monkeypatch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("name,driver", [("scrapli", Cli), ("scrapli_netconf", Netconf)])
+async def test_host_opens_new_connection_after_failed_close(nornir, monkeypatch, name, driver):
+    host = nornir.inventory.hosts["sea-ios-1"]
+
+    async def close_async(self, **kwargs):
+        if self is first:
+            raise OSError("close failed")
+
+    monkeypatch.setattr(driver, "open_async", asyncify(lambda self: None))
+    monkeypatch.setattr(driver, "close_async", close_async)
+    first = await host.aget_connection(name, nornir.config)
+    with pytest.raises(OSError, match="close failed"):
+        await host.aclose_connection(name)
+    assert host.connection_mode(name) is None
+    assert await host.aget_connection(name, nornir.config) is not first
+    await host.aclose_connection(name)
+
+
+@pytest.mark.asyncio
+async def test_cancelling_host_close_finishes_driver_cleanup(nornir, monkeypatch):
+    host = nornir.inventory.hosts["sea-ios-1"]
+    closing, resume, closed = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+    async def close_async(self, **kwargs):
+        closing.set()
+        await resume.wait()
+        closed.set()
+
+    monkeypatch.setattr(Cli, "open_async", asyncify(lambda self: None))
+    monkeypatch.setattr(Cli, "close_async", close_async)
+    await host.aget_connection("scrapli", nornir.config)
+    plugin = host.connections["scrapli"]
+    close = asyncio.create_task(host.aclose_connection("scrapli"))
+    await closing.wait()
+    assert host.connection_mode("scrapli") is None
+    close.cancel()
+    resume.set()
+    with pytest.raises(asyncio.CancelledError):
+        await close
+    assert closed.is_set()
+    assert plugin.connection is None
+
+
+@pytest.mark.asyncio
+async def test_aclose_limits_cleanup_when_session_timeout_is_disabled(monkeypatch):
+    async def close_async(self, *, cancel, **kwargs):
+        while not cancel.cancelled:
+            await asyncio.sleep(0.01)
+        raise CancelledException
+
+    monkeypatch.setattr(cleanup, "CLEANUP_TIMEOUT_S", 0.05)
+    monkeypatch.setattr(Cli, "open_async", asyncify(lambda self: None))
+    monkeypatch.setattr(Cli, "close_async", close_async)
+    plugin = ScrapliCore()
+    await plugin.aopen("router", None, None, None, None, {"session": {"operation_timeout_ns": 0}})
+    with pytest.raises(TimeoutException, match=r"0\.05 seconds"):
+        await plugin.aclose()
+
+
+@pytest.mark.asyncio
 async def test_connection_is_bound_to_opening_mode(nornir, monkeypatch):
     calls = []
     monkeypatch.setattr(Cli, "open", lambda self: calls.append("open"))
     monkeypatch.setattr(Cli, "close", lambda self: calls.append("close"))
     monkeypatch.setattr(Cli, "open_async", asyncify(lambda self: calls.append("open_async")))
-    monkeypatch.setattr(Cli, "close_async", asyncify(lambda self: calls.append("close_async")))
+    monkeypatch.setattr(
+        Cli, "close_async", asyncify(lambda self, **kwargs: calls.append("close_async"))
+    )
     host = nornir.inventory.hosts["sea-ios-1"]
     connection = await host.aget_connection("scrapli", nornir.config)
     assert isinstance(connection, Cli)
@@ -194,8 +259,10 @@ async def test_async_with_nornir_closes_connections(async_nornir, monkeypatch):
     closed = []
     monkeypatch.setattr(Cli, "open_async", asyncify(lambda self: None))
     monkeypatch.setattr(Netconf, "open_async", asyncify(lambda self: None))
-    monkeypatch.setattr(Cli, "close_async", asyncify(lambda self: closed.append("cli")))
-    monkeypatch.setattr(Netconf, "close_async", asyncify(lambda self: closed.append("netconf")))
+    monkeypatch.setattr(Cli, "close_async", asyncify(lambda self, **kwargs: closed.append("cli")))
+    monkeypatch.setattr(
+        Netconf, "close_async", asyncify(lambda self, **kwargs: closed.append("netconf"))
+    )
 
     async def open_both(task):
         await task.host.aget_connection("scrapli", task.nornir.config)

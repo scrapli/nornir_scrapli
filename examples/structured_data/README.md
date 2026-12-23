@@ -1,7 +1,7 @@
 # Structured data
 
 Update the host credentials/address under `nornir_data`, then run `python demo.py`
-from this directory. Install `nornir-scrapli[genie]` to run the optional Genie examples.
+from this directory. Install `nornir-scrapli[genie]>=2,<3` to run the optional Genie examples.
 
 The demo shows ordinary output, `print_structured_result` with TextFSM/Genie, parse
 failure fallback, and direct access to native indexed parsing:

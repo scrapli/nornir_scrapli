@@ -28,6 +28,7 @@ def test_async_tasks_mirror_sync_tasks():
 
 def test_v2_dependencies():
     requirements = distribution("nornir_scrapli").requires
+    assert "nornir>=3.7.0" in requirements
     assert "scrapli>=2026.11.11" in requirements
     assert not any(
         r.split(">=")[0] in {"scrapli_cfg", "scrapli_netconf", "scrapli_community"}

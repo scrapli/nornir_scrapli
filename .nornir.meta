@@ -1,21 +1,69 @@
 ---
 name: nornir_scrapli
 summary: |
-  Connection plugin and various tasks to interact with network equipment via `scrapli <github.com/carlmontanari/scrapli/>`_.
-nornir_version: ~3
+  Run synchronous and asyncio CLI and NETCONF tasks with `scrapli v2 <https://github.com/scrapli/scrapli>`_.
+nornir_version: ">=3.7.0"
 categories:
-  - napalm
+  - scrapli
   - networking
 intro_file: README.md
 badges:
-  - https://github.com/nornir-automation/nornir/workflows/test_nornir_napalm/badge.svg
+  - https://github.com/scrapli/nornir_scrapli/actions/workflows/commit.yaml/badge.svg?branch=develop
 connection_plugins:
-  - nornir_napalm.connections.Scrapli
+  - nornir_scrapli.connection.ScrapliCore
+  - nornir_scrapli.connection.ScrapliNetconf
 task_plugins:
   - nornir_scrapli.tasks.get_prompt
+  - nornir_scrapli.tasks.netconf_action
+  - nornir_scrapli.tasks.netconf_cancel_commit
+  - nornir_scrapli.tasks.netconf_capabilities
+  - nornir_scrapli.tasks.netconf_commit
+  - nornir_scrapli.tasks.netconf_copy_config
+  - nornir_scrapli.tasks.netconf_delete_config
+  - nornir_scrapli.tasks.netconf_discard
+  - nornir_scrapli.tasks.netconf_edit_config
+  - nornir_scrapli.tasks.netconf_edit_data
+  - nornir_scrapli.tasks.netconf_get
+  - nornir_scrapli.tasks.netconf_get_config
+  - nornir_scrapli.tasks.netconf_get_data
+  - nornir_scrapli.tasks.netconf_get_schema
+  - nornir_scrapli.tasks.netconf_kill_session
+  - nornir_scrapli.tasks.netconf_lock
+  - nornir_scrapli.tasks.netconf_rpc
+  - nornir_scrapli.tasks.netconf_unlock
+  - nornir_scrapli.tasks.netconf_validate
   - nornir_scrapli.tasks.send_command
   - nornir_scrapli.tasks.send_commands
   - nornir_scrapli.tasks.send_commands_from_file
   - nornir_scrapli.tasks.send_config
   - nornir_scrapli.tasks.send_configs
+  - nornir_scrapli.tasks.send_configs_from_file
   - nornir_scrapli.tasks.send_interactive
+  - nornir_scrapli.tasks.send_prompted_input
+  - nornir_scrapli.async_tasks.get_prompt
+  - nornir_scrapli.async_tasks.netconf_action
+  - nornir_scrapli.async_tasks.netconf_cancel_commit
+  - nornir_scrapli.async_tasks.netconf_capabilities
+  - nornir_scrapli.async_tasks.netconf_commit
+  - nornir_scrapli.async_tasks.netconf_copy_config
+  - nornir_scrapli.async_tasks.netconf_delete_config
+  - nornir_scrapli.async_tasks.netconf_discard
+  - nornir_scrapli.async_tasks.netconf_edit_config
+  - nornir_scrapli.async_tasks.netconf_edit_data
+  - nornir_scrapli.async_tasks.netconf_get
+  - nornir_scrapli.async_tasks.netconf_get_config
+  - nornir_scrapli.async_tasks.netconf_get_data
+  - nornir_scrapli.async_tasks.netconf_get_schema
+  - nornir_scrapli.async_tasks.netconf_kill_session
+  - nornir_scrapli.async_tasks.netconf_lock
+  - nornir_scrapli.async_tasks.netconf_rpc
+  - nornir_scrapli.async_tasks.netconf_unlock
+  - nornir_scrapli.async_tasks.netconf_validate
+  - nornir_scrapli.async_tasks.send_command
+  - nornir_scrapli.async_tasks.send_commands
+  - nornir_scrapli.async_tasks.send_commands_from_file
+  - nornir_scrapli.async_tasks.send_config
+  - nornir_scrapli.async_tasks.send_configs
+  - nornir_scrapli.async_tasks.send_configs_from_file
+  - nornir_scrapli.async_tasks.send_interactive
+  - nornir_scrapli.async_tasks.send_prompted_input
