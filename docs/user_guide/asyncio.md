@@ -43,20 +43,19 @@ import asyncio
 
 from nornir import AInitNornir
 from nornir.core.task import Result, Task
-from nornir_scrapli.async_tasks import get_prompt, send_command
+from nornir_scrapli.async_tasks import send_command
 
 
 async def show_version(task: Task) -> Result:
-    prompt = await task.arun(get_prompt)
-    await task.arun(send_command, command="show version")
-    return Result(host=task.host, result=prompt.result)
+    version = await task.arun(send_command, command="show version")
+    return Result(host=task.host, result=version.result)
 
 
 async def main() -> None:
     nr = await AInitNornir(config_file="config.yaml")
     async with nr:
         results = await nr.arun(task=show_version)
-    print(results["iosxe1"][2].result)
+    print(results["iosxe1"][0].result)
 
 
 asyncio.run(main())
@@ -123,8 +122,18 @@ When a time limit or a cancellation stops a task:
   `async with` block also closes it.
 - A task stopped while the connection is opening closes the partly opened scrapli
   driver. No connection is left open in Nornir.
-- A configuration dry run still attempts to return to the starting mode.
-- A `netconf_edit_config` dry run still attempts to discard the candidate datastore.
+- A configuration dry run that has started to change the mode first enters configuration
+  mode and returns to the starting mode, and then stops.
+- A `netconf_edit_config` dry run still discards the candidate datastore, and then stops.
+
+A run can therefore end later than its time limit. The scrapli operation timeout limits
+each mode change and the discard. The default is 10 seconds. When you disable the
+operation timeout with `operation_timeout_ns=0`, these operations keep a limit of
+10 seconds, so that a device that does not respond cannot block the run. The return to the
+starting mode or the discard can still fail, for example when the device closes the session.
+
+The same rules apply when you cancel the scrapli `cancel` token that you passed to the
+task, in the sync tasks and in the async tasks.
 
 The time limits are separate from the scrapli `operation_timeout_ns` task parameter,
 which limits one scrapli operation and raises a scrapli exception.

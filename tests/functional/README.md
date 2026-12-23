@@ -21,7 +21,7 @@ The suite starts FakeNOS SSH servers on dynamically allocated loopback ports and
 exercises the real Nornir connection plugin, libscrapli bin transport, built-in v2
 platform definitions, and all nine public CLI tasks. There are two healthy hosts for
 each of `cisco_iosxe`, `cisco_nxos`, `cisco_iosxr`, `arista_eos`, and `juniper_junos`,
-plus rejected-login and slow-response hosts. The suite has **86 cases**, with no
+plus rejected-login and slow-response hosts. The suite has **89 cases**, with no
 xfails or skipped platforms:
 
 - Command, batch/file, configuration, prompt, interactive and prompted-input tasks.
@@ -29,6 +29,8 @@ xfails or skipped platforms:
   Nornir result string formatting.
 - All three CLI configuration dry runs: configuration mode is entered and the
   original mode restored without sending configuration, verified from SSH recordings.
+- An asyncio configuration dry run that is cancelled during the mode change restores the
+  original mode on IOS XE.
 - Nondefault unprivileged exec restoration on IOS XE, NX-OS and EOS.
 - Consecutive identical password prompts and hidden response redaction.
 - Built-in definition failure indicators and batches that stop/continue after failure.
@@ -62,8 +64,8 @@ hosts, recording the behavior relevant to
 
 The fixture observes construction and native allocation release through a small `Cli`
 subclass. It does not replace native network or task methods. This avoids treating
-the native pointer as a liveness flag: scrapli 2026.10.8 does not clear that pointer
-when it frees the allocation. Healthy connections must be released by normal Nornir
+the native pointer as a liveness flag: scrapli releases before 2026.11.11 do not clear that
+pointer when they free the allocation. Healthy connections must be released by normal Nornir
 close before the fixture's rescue path runs; failed/orphaned connections are force
 closed. Lab listeners, worker threads and sockets must also terminate.
 

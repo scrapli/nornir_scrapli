@@ -1,7 +1,10 @@
+import asyncio
+
 import pytest
 from conftest import asyncify
 from scrapli import Cli
 from scrapli.cli import InputHandling
+from scrapli.exceptions import CancelledException, TimeoutException
 from scrapli.ffi_types import Cancel
 
 from nornir.core.exceptions import ConnectionModeMismatchError
@@ -310,3 +313,51 @@ async def test_sync_task_on_async_connection_fails(async_nornir, monkeypatch, ma
     multi = result["sea-ios-1"]
     assert result.failed
     assert isinstance(multi[-1].exception, ConnectionModeMismatchError)
+
+
+@pytest.mark.asyncio
+async def test_mode_exclusions_and_ambiguity(monkeypatch, make_cli_result):
+    from scrapli.exceptions import OperationException
+
+    from nornir_scrapli.async_tasks.core.mode import get_current_mode
+
+    connection = Cli("host", definition_file_or_name="cisco_iosxe")
+    monkeypatch.setattr(
+        Cli,
+        "get_prompt_async",
+        asyncify(lambda self, **kw: make_cli_result([""], ["router(tcl)#"])),
+    )
+    assert await get_current_mode(connection) == "tclsh"
+    connection.definition_string = (
+        b"modes:\n - {name: one, prompt_pattern: '.*'}\n - {name: two, prompt_pattern: '.*'}\n"
+    )
+    with pytest.raises(OperationException, match="unambiguously"):
+        await get_current_mode(connection)
+
+
+@pytest.mark.asyncio
+async def test_dry_run_mode_changes_without_time_limit_are_stopped(
+    async_nornir, monkeypatch, make_cli_result
+):
+    calls = []
+
+    async def enter(self, requested_mode, cancel, **kwargs):
+        calls.append(requested_mode)
+        for _ in range(500):
+            if cancel.cancelled:
+                break
+            await asyncio.sleep(0.01)
+        raise CancelledException
+
+    monkeypatch.setattr("nornir_scrapli.cleanup.CLEANUP_TIMEOUT_S", 0.05)
+    monkeypatch.setattr(
+        Cli, "get_prompt_async", asyncify(lambda self, **kw: make_cli_result([""], ["router>"]))
+    )
+    monkeypatch.setattr(Cli, "enter_mode_async", enter)
+    result = _run_host(
+        await async_nornir.arun(
+            task=async_tasks.send_configs, configs=["a"], dry_run=True, operation_timeout_ns=0
+        )
+    )
+    assert isinstance(result.exception, TimeoutException)
+    assert calls == ["configuration", "exec"]

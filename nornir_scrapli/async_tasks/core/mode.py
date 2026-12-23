@@ -2,12 +2,12 @@
 
 from typing import Optional
 
-import regex
 from scrapli import Cli
-from scrapli.exceptions import OperationException
+from scrapli.exceptions import CancelledException, OperationException
 from scrapli.ffi_types import Cancel
 
-from nornir_scrapli.tasks.core.mode import load_definition
+from nornir_scrapli.cleanup import cleanup_options, finish_cleanup
+from nornir_scrapli.tasks.core.mode import match_mode
 
 
 async def get_current_mode(
@@ -33,20 +33,31 @@ async def get_current_mode(
     )
     if response.failed:
         raise OperationException("Failed to read starting prompt")
-    prompt = response.result
-    matches = []
-    for mode in load_definition(connection).get("modes", []):
+    return match_mode(connection, response.result)
+
+
+async def _enter_and_restore(
+    connection: Cli, requested_mode: str, starting: str, operation_timeout_ns: Optional[int]
+) -> None:
+    original: Optional[Exception] = None
+    try:
+        with cleanup_options(connection, operation_timeout_ns) as options:
+            entered = await connection.enter_mode_async(requested_mode=requested_mode, **options)
+        if entered.failed:
+            raise OperationException("Failed to enter requested configuration mode")
+    except Exception as exc:
+        original = exc
+        raise
+    finally:
         try:
-            matched = regex.search(mode["prompt_pattern"], prompt, regex.MULTILINE)
-        except regex.error as exc:
-            raise OperationException("Unsupported mode prompt pattern") from exc
-        if matched and not any(text in prompt for text in mode.get("prompt_excludes", [])):
-            matches.append(mode["name"])
-    if len(matches) != 1:
-        raise OperationException(
-            "Cannot unambiguously determine starting mode from loaded definition"
-        )
-    return str(matches[0])
+            with cleanup_options(connection, operation_timeout_ns) as options:
+                restored = await connection.enter_mode_async(requested_mode=starting, **options)
+            if restored.failed:
+                raise OperationException("Failed to restore starting mode")
+        except Exception as exc:
+            if original is not None:
+                raise original from exc
+            raise
 
 
 async def check_config_mode(
@@ -57,38 +68,24 @@ async def check_config_mode(
 ) -> None:
     """Enter a requested mode and restore the actual starting mode without sending config.
 
+    A cancellation takes effect before the first mode change or after the restore. Scrapli
+    does not track a mode change that is interrupted: it then reports a successful restore
+    without sending anything, and the device stays in the requested mode. A mode operation
+    that reports failure raises ``OperationException``.
+
     Args:
         connection: Native CLI connection.
         requested_mode: Configuration mode to test.
-        operation_timeout_ns: Mode operation timeout in nanoseconds.
+        operation_timeout_ns: Mode operation timeout in nanoseconds. 0 limits each mode
+            change to 10 seconds, because a cancellation cannot interrupt it.
         cancel: Native cancellation context.
 
     Raises:
-        OperationException: If a mode operation reports failure.
+        CancelledException: If the operation is cancelled before the starting mode is restored.
     """
     starting = await get_current_mode(connection, operation_timeout_ns, cancel)
-    original: Optional[Exception] = None
-    try:
-        entered = await connection.enter_mode_async(
-            requested_mode=requested_mode,
-            operation_timeout_ns=operation_timeout_ns,
-            cancel=cancel,
-        )
-        if entered.failed:
-            raise OperationException("Failed to enter requested configuration mode")
-    except Exception as exc:
-        original = exc
-        raise
-    finally:
-        try:
-            restored = await connection.enter_mode_async(
-                requested_mode=starting,
-                operation_timeout_ns=operation_timeout_ns,
-                cancel=cancel,
-            )
-            if restored.failed:
-                raise OperationException("Failed to restore starting mode")
-        except Exception as exc:
-            if original is not None:
-                raise original from exc
-            raise
+    await finish_cleanup(
+        _enter_and_restore(connection, requested_mode, starting, operation_timeout_ns)
+    )
+    if cancel is not None and cancel.cancelled:
+        raise CancelledException("Dry run cancelled; the starting mode is restored")
