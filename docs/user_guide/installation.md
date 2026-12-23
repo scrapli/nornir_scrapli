@@ -17,7 +17,7 @@ Each `1.x` release is also published with a calendar version, such as `2026.10.3
 `pip install nornir-scrapli` installs the latest calendar version, which uses scrapli v1. Calendar versions will later
 follow `2.x` instead. See [Versioning](versioning.md) for details.
 
-The `2.x` line requires Python 3.10 or newer and `scrapli>=2026.10.8`. Python 3.10–3.15
+The `2.x` line requires Python 3.10 or newer and `scrapli>=2026.11.11`. Python 3.10–3.15
 is tested. Install optional Genie parsing support with `pip install 'nornir-scrapli[genie]'`.
 TextFSM and ntc-templates are installed by default.
 

@@ -350,3 +350,66 @@ def test_edit_config_dry_run_refuses_non_candidate_target(
     assert isinstance(result.exception, ValueError)
     assert "candidate" in str(result.exception)
     assert calls == []
+
+
+def test_token_cancelled_during_dry_run_edit_discards_candidate(
+    nornir, monkeypatch, make_netconf_result
+):
+    from scrapli.exceptions import CancelledException
+    from scrapli.ffi_types import Cancel
+
+    from nornir_scrapli.tasks import netconf_edit_config
+
+    token = Cancel()
+    calls = []
+
+    def edit(self, cancel, **kwargs):
+        cancel.cancel()
+        raise CancelledException
+
+    def discard(self, cancel=None, **kwargs):
+        if cancel is not None and cancel.cancelled:
+            raise CancelledException
+        calls.append("discard")
+        return make_netconf_result()
+
+    monkeypatch.setattr(Netconf, "open", lambda self: None)
+    monkeypatch.setattr(Netconf, "edit_config", edit)
+    monkeypatch.setattr(Netconf, "discard", discard)
+    result = nornir.run(
+        task=netconf_edit_config,
+        config="<config/>",
+        dry_run=True,
+        target=DatastoreType.CANDIDATE,
+        cancel=token,
+    )["sea-ios-1"][0]
+    assert isinstance(result.exception, CancelledException)
+    assert result.exception.__cause__ is None
+    assert calls == ["discard"]
+
+
+def test_dry_run_discard_without_time_limit_is_stopped(nornir, monkeypatch, make_netconf_result):
+    import time
+
+    from scrapli.exceptions import CancelledException, TimeoutException
+
+    from nornir_scrapli.tasks import netconf_edit_config
+
+    def discard(self, cancel, **kwargs):
+        deadline = time.monotonic() + 5
+        while not cancel.cancelled and time.monotonic() < deadline:
+            time.sleep(0.01)
+        raise CancelledException
+
+    monkeypatch.setattr("nornir_scrapli.cleanup.CLEANUP_TIMEOUT_S", 0.05)
+    monkeypatch.setattr(Netconf, "open", lambda self: None)
+    monkeypatch.setattr(Netconf, "edit_config", lambda self, **kw: make_netconf_result())
+    monkeypatch.setattr(Netconf, "discard", discard)
+    result = nornir.run(
+        task=netconf_edit_config,
+        config="<config/>",
+        dry_run=True,
+        target=DatastoreType.CANDIDATE,
+        operation_timeout_ns=0,
+    )["sea-ios-1"][0]
+    assert isinstance(result.exception, TimeoutException)

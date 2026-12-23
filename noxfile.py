@@ -76,14 +76,14 @@ def unit_tests_min_scrapli(session):
         "install",
         "--python",
         session.virtualenv.location,
-        "scrapli==2026.10.8",
+        "scrapli==2026.11.11",
         external=True,
     )
     session.run(
         "python",
         "-I",
         "-c",
-        "from importlib.metadata import version; assert version('scrapli') == '2026.10.8'",
+        "from importlib.metadata import version; assert version('scrapli') == '2026.11.11'",
     )
     session.run("pytest", "tests/unit", *session.posargs)
 
@@ -100,7 +100,7 @@ def ruff(session):
 def mypy(session):
     """Check types against the minimum supported Python version."""
     sync(session, "lint")
-    session.run("mypy", "--strict", "nornir_scrapli/")
+    session.run("mypy", "--strict", "nornir_scrapli/", "tests/typing/")
 
 
 @nox.session(python="3.13")
