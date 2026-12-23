@@ -39,7 +39,7 @@ nornir_scrapli -- scrapli's plugin for nornir
 
 ## Requirements
 
-MacOS or \*nix<sup>1</sup>, Python 3.10–3.14 (development defaults to Python 3.13)
+MacOS or \*nix<sup>1</sup>, Python 3.10–3.15 (development defaults to Python 3.13)
 
 From 1.6.0b1, nornir_scrapli requires Nornir 3.7.0b1 or later, the first Nornir release with typed task results
 ([Nornir PR #1129](https://github.com/nornir-automation/nornir/pull/1129)). Nornir 3.7.0a1 added the asyncio
