@@ -10,7 +10,7 @@ The first v2 release, `2026.10.3`, lacks the public NETCONF capabilities accesso
 
 ## Installation and removed integrations
 
-Python 3.10–3.14 is supported on Linux x86_64/aarch64 (glibc or musl) and macOS Apple
+Python 3.10–3.15 is supported on Linux x86_64/aarch64 (glibc or musl) and macOS Apple
 silicon. Windows and Intel macOS have no supported scrapli v2 wheels.
 
 The `scrapli_cfg` connection and all six `cfg_*` tasks are removed. Users needing those
