@@ -1,6 +1,7 @@
 """nornir_scrapli.connection"""
 
 import asyncio
+from contextlib import suppress
 from typing import Any, Dict, FrozenSet, Optional
 
 from scrapli import AsyncScrapli, Scrapli
@@ -201,7 +202,7 @@ class ScrapliCore:
             self.connection = None
 
     async def aclose(self) -> None:
-        """Close an asyncio driver, retaining its state if closing fails."""
+        """Close an asyncio driver and release local resources if logout is interrupted."""
         if self.connection is not None:
             connection = self.connection
             if isinstance(connection, AsyncGenericDriver) and not connection.isalive():
@@ -214,7 +215,16 @@ class ScrapliCore:
                 finally:
                     connection.on_close = on_close
             else:
-                await connection.close()
+                try:
+                    await connection.close()
+                except BaseException:
+                    # Nornir evicts the plugin before closing. A failed or cancelled logout
+                    # skips Scrapli's cleanup, so release both resources without repeating it.
+                    with suppress(Exception):
+                        connection.transport.close()
+                    with suppress(Exception):
+                        connection.channel.close()
+                    raise
             self.connection = None
 
 

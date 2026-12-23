@@ -111,7 +111,7 @@ async def test_failed_async_open_reclaims_partial_driver(monkeypatch, cancelled)
 
 
 @pytest.mark.asyncio
-async def test_async_close_failure_can_be_retried(nornir, monkeypatch):
+async def test_async_close_failure_evicts_host_connection(nornir, monkeypatch):
     class Driver:
         def __init__(self, **kwargs):
             self.closes = 0
@@ -121,7 +121,7 @@ async def test_async_close_failure_can_be_retried(nornir, monkeypatch):
 
         async def close(self):
             self.closes += 1
-            if self.closes == 1:
+            if self is conn and self.closes == 1:
                 raise RuntimeError("closing failed")
 
     monkeypatch.setattr("nornir_scrapli.connection.AsyncScrapli", Driver, raising=False)
@@ -130,13 +130,18 @@ async def test_async_close_failure_can_be_retried(nornir, monkeypatch):
     plugin = host.connections["scrapli"]
     with pytest.raises(RuntimeError, match="closing failed"):
         await host.aclose_connection("scrapli")
+    assert "scrapli" not in host.connections
+    assert host.connection_mode("scrapli") is None
+    replacement = await host.aget_connection("scrapli", nornir.config)
+    assert replacement is not conn
+    # Only a caller that retained the old plugin can retry its close.
     assert plugin.connection is conn
-    assert host.connections["scrapli"] is plugin
-    assert host.connection_mode("scrapli") == "asyncio"
-    assert await host.aget_connection("scrapli", nornir.config) is conn
-    await host.aclose_connection("scrapli")
+    await plugin.aclose()
     assert conn.closes == 2
     assert plugin.connection is None
+    assert await host.aget_connection("scrapli", nornir.config) is replacement
+    await host.aclose_connection("scrapli")
+    assert replacement.closes == 1
     assert host.connection_mode("scrapli") is None
 
 

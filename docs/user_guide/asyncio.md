@@ -6,13 +6,11 @@ async imports are in `nornir_scrapli.async_tasks`.
 
 ## Install
 
-Nornir 3.7.0a1 is the first Nornir release with the asyncio runner and capability-aware
-connection plugins ([PR #1111](https://github.com/nornir-automation/nornir/pull/1111)).
-From 1.6.0b1, nornir_scrapli requires Nornir 3.7.0b1 or later. Install the
-pre-release with the `asyncio` extra, which adds the `asyncssh` transport:
+nornir_scrapli 1.6.0 requires Nornir 3.7.0 or later. Install the `asyncio` extra
+to use the `asyncssh` transport:
 
 ```bash
-pip install "nornir-scrapli[asyncio]==1.6.0b1"
+pip install "nornir-scrapli[asyncio]>=1.6,<2"
 ```
 
 To install from a checkout, run `pip install ".[asyncio]"`.
@@ -57,7 +55,7 @@ callbacks must also match the chosen Scrapli driver's execution mode.
 Each plugin is registered once in `nornir.plugins.capability_connections`:
 `ScrapliCore` under `scrapli`, and `ScrapliConfig` under `scrapli_cfg`.
 Do not also register those names in the legacy registry. When constructing
-`Nornir` directly instead of using `InitNornir`, register these classes with
+`Nornir` directly instead of using `InitNornir` or `AInitNornir`, register these classes with
 `CapabilityConnectionPluginRegister` first.
 
 ## Run commands and configuration
@@ -65,26 +63,31 @@ Do not also register those names in the legacy registry. When constructing
 ```python
 import asyncio
 
-from nornir import InitNornir
+from nornir import AInitNornir
 from nornir_scrapli.async_tasks import send_command, send_configs
 
 
 async def configure(task):
     await task.arun(task=send_command, command="show version")
-    return await task.arun(
+    result = await task.arun(
         task=send_configs,
         configs=["interface Loopback100", "description managed-by-nornir"],
         dry_run=True,
     )
+    return result[0]
 
 
 async def main():
-    async with InitNornir(config_file="config.yaml") as nr:
+    nr = await AInitNornir(config_file="config.yaml")
+    async with nr:
         return await nr.arun(task=configure)
 
 
 results = asyncio.run(main())
 ```
+
+`AInitNornir` loads inventory asynchronously. You can also use `InitNornir` to
+load inventory synchronously before starting the event loop.
 
 The async tasks have the same parameters and result semantics as the sync tasks:
 
@@ -122,7 +125,7 @@ async def candidate_workflow(task, config, apply=False):
         await task.arun(task=cfg_commit_config)
     else:
         await task.arun(task=cfg_abort_config)
-    return diff
+    return diff[0]
 ```
 
 The configuration wrapper acquires and reuses the host's `scrapli` driver and
@@ -187,9 +190,14 @@ await nr.aclose_connections(on_good=True, on_failed=True)
 ```
 
 An unsuccessful or cancelled async opening reclaims partial resources before
-propagating the original error. Async close is idempotent, and a failed close
-retains plugin state for retry. Already-disconnected drivers skip device logout
-hooks while still closing channel resources.
+propagating the original error. Nornir 3.7.0 removes the connection and its mode
+from the host before closing it. If closing fails or is cancelled, the next
+`await host.aget_connection("scrapli", nr.config)` opens a new driver.
+Calling `host.aclose_connection` again cannot retry the old close.
+
+If a logout hook fails or is cancelled, the plugin still attempts to close the
+transport and channel before propagating the error. Already-disconnected drivers
+skip device logout hooks while still closing channel resources.
 
 Nornir's asynchronous cleanup handles mixed inventories, including the legacy
 sync-only NETCONF plugin. The plugin still owns cleanup of resources acquired before
@@ -201,7 +209,8 @@ Do not perform concurrent task operations or cleanup on the same host connection
 
 Nornir can cancel a run and apply deadlines to each host (`per_host_timeout`) and to
 the whole run (`timeout`), as described in
-[PR #1113](https://github.com/nornir-automation/nornir/pull/1113). On `AsyncioRunner`,
+[Nornir’s guide to long-running tasks](https://nornir.readthedocs.io/en/stable/howto/long_running_tasks.html).
+On `AsyncioRunner`,
 a cancelled or timed-out host is interrupted at the device call it is awaiting, and its
 result carries `TaskCancelledError` or `TaskTimeoutError`.
 

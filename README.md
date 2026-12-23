@@ -41,11 +41,12 @@ nornir_scrapli -- scrapli's plugin for nornir
 
 MacOS or \*nix<sup>1</sup>, Python 3.10–3.15 (development defaults to Python 3.13)
 
-From 1.6.0b1, nornir_scrapli requires Nornir 3.7.0b1 or later, the first Nornir release with typed task results
-([Nornir PR #1129](https://github.com/nornir-automation/nornir/pull/1129)). Nornir 3.7.0a1 added the asyncio
-runner and capability-aware connection plugins
-([Nornir PR #1111](https://github.com/nornir-automation/nornir/pull/1111)). Both synchronous and asynchronous
-CLI/configuration plugins use the capability registry.
+**nornir_scrapli 1.6.0 is the last release to support Python 3.10.**
+Upgrade to Python 3.11 or later before installing the next release.
+
+nornir_scrapli 1.6.0 requires [Nornir 3.7.0](https://github.com/nornir-automation/nornir/releases/tag/v3.7.0)
+or later. Nornir 3.7 adds typed task results and an asyncio runner. Existing synchronous tasks still work
+with `nr.run()` and the same inventory.
 
 <sup>1</sup> Although many parts of scrapli *do* run on Windows, Windows is not officially supported
 
@@ -89,10 +90,10 @@ print(command_results["iosxe-1"].result)
 
 ## Asyncio tasks
 
-Install the pre-release with the optional async SSH transport:
+Install the optional `asyncssh` transport with the `asyncio` extra:
 
 ```bash
-pip install "nornir-scrapli[asyncio]==1.6.0b1"
+pip install "nornir-scrapli[asyncio]>=1.6,<2"
 ```
 
 Use the same `scrapli` and `scrapli_cfg` inventory connection names. Leave

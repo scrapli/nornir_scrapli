@@ -4,6 +4,30 @@ This file lists the changes in each nornir_scrapli release, starting with releas
 
 From 1.5.0, the heading of a release that is also published with a calendar version names that version, for example `## 1.5.1 (also published as 2026.10.30) - 2026-10-30`. Pre-releases, such as `1.6.0a1`, have no calendar version.
 
+## 1.6.0 (also published as 2026.12.23) - 2026-12-23
+
+[Full list of commits since 1.5.0](https://github.com/scrapli/nornir_scrapli/compare/1.5.0...1.6.0)
+
+### Breaking changes
+
+- Both synchronous and asynchronous tasks require [Nornir 3.7.0](https://github.com/nornir-automation/nornir/releases/tag/v3.7.0) or later. If you pinned a Nornir pre-release, remove that pin before upgrading.
+- `InitNornir` and `AInitNornir` discover all three connection plugins automatically. If you register plugins manually, move `ScrapliCore` (`scrapli`) and `ScrapliConfig` (`scrapli_cfg`) to `CapabilityConnectionPluginRegister`. Keep `ScrapliNetconf` (`scrapli_netconf`) in `ConnectionPluginRegister`. ([#179](https://github.com/scrapli/nornir_scrapli/pull/179))
+- Type checkers can now flag invalid access to task results. If you reuse a variable for runs with different result types, annotate it with `AggregatedResult`. ([#197](https://github.com/scrapli/nornir_scrapli/pull/197))
+
+### Added
+
+- Run commands, send configurations and manage candidate configurations with `await nr.arun(...)`. The `asyncio` extra installs `asyncssh`, the default async transport. Synchronous connections still default to `system`. Close an open connection before switching modes. See the [asyncio guide](https://github.com/scrapli/nornir_scrapli/blob/1.6.0/docs/user_guide/asyncio.md). ([#179](https://github.com/scrapli/nornir_scrapli/pull/179))
+- Editors and type checkers infer each task's result type. For example, `send_command` returns text, while `send_configs` can return `None` on a dry run. Check `multi.failed` before using the [typed result](https://github.com/scrapli/nornir_scrapli/blob/1.6.0/docs/user_guide/basic_usage.md#typed-results). We recommend using the latest version of `mypy` or `ty` to check task results. ([#197](https://github.com/scrapli/nornir_scrapli/pull/197))
+- Python 3.15 support. This is the last release to support Python 3.10. ([#204](https://github.com/scrapli/nornir_scrapli/pull/204))
+
+### Fixed
+
+- If an async logout hook fails or is cancelled, the plugin attempts to close the transport and channel before propagating the error. Nornir 3.7.0 removes the connection from the host before closing it. The next connection request opens a fresh driver.
+
+### Development
+
+- The Nox sessions now pick up changes to the package source and version when uv builds the wheel for testing.
+
 ## 1.6.0b1 - 2026-11-26
 
 [Full list of commits since 1.6.0a1](https://github.com/scrapli/nornir_scrapli/compare/1.6.0a1...1.6.0b1)
