@@ -53,6 +53,13 @@ Build distributions with `make build`. The Nox build session runs `uv build`, wh
 the build backend declared in `[build-system]` in an isolated environment. Release CI publishes
 these artifacts with `uv publish`.
 
+### Tests on macOS
+
+Pushes and pull requests run the unit tests on every supported Python version on Linux only.
+While GitHub-hosted macOS runner capacity is limited, the unit tests with locked dependencies
+run on macOS every Saturday at 10:17 UTC, on Python 3.10 and 3.14, for `main`, `develop-v1`
+and `develop`. To run them at another time, start the `Weekly macOS tests` workflow manually.
+
 Thanks for thinking about contributing to nornir_scrapli! Contributions are not expected, but are quite welcome.
 
 Contributions of all kinds are welcomed -- typos, doc updates, adding examples, bug fixes, and feature adds.

@@ -19,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest]
         python: ["3.10", "3.11", "3.12", "3.13", "3.14"]
     steps:
       - uses: actions/checkout@v7
@@ -29,8 +29,6 @@ jobs:
           python-version: "3.13"
           enable-cache: auto
       - run: uv python install ${{ matrix.python }}
-      - if: runner.os == 'macOS'
-        run: python3 -c "import platform; assert platform.machine() == 'arm64', platform.machine()"
       - run: uv run --locked --only-group nox nox -s unit_tests-${{ matrix.python }}
         env:
           TERM: xterm

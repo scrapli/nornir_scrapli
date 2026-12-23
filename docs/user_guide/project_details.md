@@ -16,6 +16,6 @@ device platform for native paging configuration. Supply custom definitions with
 
 ## Runtime platforms
 
-Python 3.10–3.14 is tested on Ubuntu and macOS Apple silicon. Native wheels also
-support Linux aarch64 and musl. See [Installation](installation.md) and
-[Migrating to v2](migrating_to_v2.md) for supported platforms and breaking changes.
+Every commit is tested on Ubuntu with Python 3.10–3.14. Weekly tests run on macOS Apple
+silicon. Native wheels also support Linux aarch64 and musl. See
+[Installation](installation.md) and [Migrating to v2](migrating_to_v2.md) for supported platforms and breaking changes.
