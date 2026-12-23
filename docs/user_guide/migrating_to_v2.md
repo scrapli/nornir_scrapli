@@ -1,7 +1,10 @@
 # Migrating to scrapli v2
 
-This release uses `scrapli>=2026.11.11` and its native `Cli` and `Netconf` connections.
-Task names and Nornir script structure stay the same. Update inventory extras and task
+Install `nornir-scrapli>=2,<3` to use scrapli v2. Both synchronous and asyncio tasks
+require `nornir>=3.7.0` and `scrapli>=2026.11.11`. Nornir discovers the native `Cli`
+and `Netconf` connections through `nornir.plugins.capability_connections`.
+
+You can keep your synchronous `nr.run()` calls. Update inventory extras and task
 arguments before upgrading. The `1.x` line (`nornir-scrapli>=1,<2`) keeps
 scrapli v1 support; see [Versioning](versioning.md).
 

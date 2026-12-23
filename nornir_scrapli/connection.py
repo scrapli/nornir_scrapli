@@ -8,7 +8,7 @@ from scrapli.exceptions import OptionsException
 
 from nornir.core.configuration import Config
 from nornir.core.plugins.connections import ConnectionCapability
-from nornir_scrapli.cleanup import finish_cleanup
+from nornir_scrapli.cleanup import cleanup_options, finish_cleanup
 from nornir_scrapli.connection_options import build_connection_options
 from nornir_scrapli.exceptions import NornirScrapliInvalidOptions, NornirScrapliInvalidPlatform
 
@@ -45,8 +45,8 @@ async def _release_partial_open(connection: Driver) -> None:
     """
     if connection.ptr is None:
         return
-    with suppress(Exception):
-        await finish_cleanup(connection.close_async(force=True))
+    with suppress(Exception), cleanup_options(connection, None) as options:
+        await finish_cleanup(connection.close_async(force=True, **options))
 
 
 class _ScrapliConnection:
@@ -181,7 +181,9 @@ class _ScrapliConnection:
     async def aclose(self) -> None:
         """Close a connection opened in asyncio mode; safe to call more than once.
 
-        The connection stays set when closing fails, so the close can be retried.
+        Nornir removes the plugin from the host before calling this method. Finish
+        closing the driver before propagating cancellation. Only a caller holding
+        the plugin directly can retry a failed close.
 
         Args:
             N/A
@@ -194,8 +196,13 @@ class _ScrapliConnection:
         """
         if self.connection is None:
             return
-        await self.connection.close_async()
-        self.connection = None
+
+        async def close_driver() -> None:
+            with cleanup_options(self.connection, None) as options:
+                await self.connection.close_async(**options)
+            self.connection = None
+
+        await finish_cleanup(close_driver())
 
 
 class ScrapliCore(_ScrapliConnection):

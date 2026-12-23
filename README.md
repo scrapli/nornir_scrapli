@@ -1,5 +1,5 @@
-[![Supported Versions](https://img.shields.io/pypi/pyversions/scrapli.svg)](https://pypi.org/project/nornir_scrapli)
-[![PyPI version](https://badge.fury.io/py/scrapli.svg)](https://badge.fury.io/py/nornir_scrapli)
+[![Supported Versions](https://img.shields.io/pypi/pyversions/nornir-scrapli.svg)](https://pypi.org/project/nornir_scrapli)
+[![PyPI version](https://badge.fury.io/py/nornir-scrapli.svg)](https://badge.fury.io/py/nornir_scrapli)
 [![Weekly Build](https://github.com/scrapli/nornir_scrapli/workflows/Weekly%20dependency%20compatibility/badge.svg)](https://github.com/scrapli/nornir_scrapli/actions?query=workflow%3A%22Weekly+dependency+compatibility%22)
 [![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blueviolet.svg)](https://opensource.org/licenses/MIT)
@@ -13,7 +13,7 @@ nornir_scrapli
 
 **Source Code**: <a href="https://github.com/scrapli/nornir_scrapli" target="_blank">https://github.com/scrapli/nornir_scrapli</a>
 
-**Examples**: <a href="https://github.com/scrapli/nornir_scrapli/tree/master/examples" target="_blank">https://github.com/scrapli/nornir_scrapli/tree/master/examples</a>
+**Examples**: <a href="https://github.com/scrapli/nornir_scrapli/tree/develop/examples" target="_blank">https://github.com/scrapli/nornir_scrapli/tree/develop/examples</a>
 
 ---
 
@@ -25,7 +25,7 @@ nornir_scrapli -- scrapli's plugin for nornir
 - __Easy__: It's easy to get going with scrapli -- check out the documentation and example links above, and you'll be 
   connecting to devices in no time.
 - __Fast__: Do you like to go fast? Of course you do! All of scrapli is built with speed in mind, but if you really 
-  feel the need for speed, check out the `ssh2` transport plugin to take it to the next level!
+  feel the need for speed, check out the native `ssh2` transport to take it to the next level!
 - __Great Developer Experience__: scrapli has great editor support thanks to being fully typed; that plus thorough 
   docs make developing with scrapli a breeze.
 - __Tested task contracts__: Unit tests cover native v2 option conversion, task arguments,
@@ -39,17 +39,14 @@ nornir_scrapli -- scrapli's plugin for nornir
 
 ## Requirements
 
-Python 3.10–3.15 and `scrapli>=2026.11.11` (development defaults to Python 3.13).
+Python 3.10–3.15, `nornir>=3.7.0` and `scrapli>=2026.11.11` (development defaults to Python 3.13).
 Native wheels support Linux x86_64/aarch64 (glibc/musl) and macOS Apple silicon.
 Windows and Intel macOS are unsupported.
 
-nornir_scrapli requires Nornir 3.7.0b1 or later. Nornir 3.7 adds the asyncio runner and
-capability-aware connection plugins
-([nornir-automation/nornir#1111](https://github.com/nornir-automation/nornir/pull/1111)).
-The connection plugins are registered in the `nornir.plugins.capability_connections`
-entry-point group, which earlier Nornir releases do not read.
+Both synchronous and asyncio tasks use Nornir 3.7's capability-aware connection plugins.
+Earlier releases cannot discover the `scrapli` and `scrapli_netconf` connections.
 
-Upgrading from v1? Follow the [migration guide](docs/user_guide/migrating_to_v2.md).
+Upgrading from v1? Follow the [migration guide](https://github.com/scrapli/nornir_scrapli/blob/develop/docs/user_guide/migrating_to_v2.md).
 Inventory extras and task arguments change; `cfg_*` tasks are removed. Stay on the `1.x`
 line (`nornir-scrapli>=1,<2`) if you need scrapli v1 or scrapli_cfg integration.
 
@@ -69,7 +66,7 @@ pip install "nornir-scrapli>=2,<3"
 
 Each `1.x` release is also published with a calendar version, such as `2026.10.30`. Without a version constraint,
 `pip install nornir-scrapli` installs the latest calendar version, which uses scrapli v1. Calendar versions will later
-follow `2.x` instead. The changelog heading of each release names both versions. See the
+follow `2.x` instead. The changelog lists both versions for each `1.x` release. See the
 [versioning docs](https://scrapli.github.io/nornir_scrapli/user_guide/versioning) and
 [issue #178](https://github.com/scrapli/nornir_scrapli/issues/178) for details.
 
@@ -114,4 +111,4 @@ async def main():
 asyncio.run(main())
 ```
 
-See the [asyncio guide](docs/user_guide/asyncio.md) for connection modes, time limits and other details.
+See the [asyncio guide](https://github.com/scrapli/nornir_scrapli/blob/develop/docs/user_guide/asyncio.md) for connection modes, time limits and other details.

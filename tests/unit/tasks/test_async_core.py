@@ -14,7 +14,7 @@ from nornir_scrapli import async_tasks, tasks
 @pytest.fixture(autouse=True)
 def _async_open(monkeypatch):
     monkeypatch.setattr(Cli, "open_async", asyncify(lambda self: None))
-    monkeypatch.setattr(Cli, "close_async", asyncify(lambda self: None))
+    monkeypatch.setattr(Cli, "close_async", asyncify(lambda self, **kwargs: None))
 
 
 def _run_host(result):

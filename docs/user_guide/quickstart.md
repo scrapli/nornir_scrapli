@@ -2,10 +2,11 @@
 
 ## Installation
 
-In most cases installation via pip is the simplest and best way to install nornir_scrapli.
+Use the `2.x` constraint to install the plugin for scrapli v2. An unconstrained install
+selects the calendar release for scrapli v1. See [Installation](installation.md).
 
 ```
-pip install nornir-scrapli
+pip install "nornir-scrapli>=2,<3"
 ```
 
 
@@ -41,9 +42,8 @@ iosxe-1:
         transport: {kind: bin, ssh_config_path: ~/.ssh/config}
 ```
 
-**NOTE:** `scrapli-netconf` has no concept (at the moment!) of "platforms" - it simply implements RFC compliant
- NETCONF RPCs, so you do not need to pass `iosxr`, `junos` or anything like that to the `scrapli_netconf` connection
-  options section!
+The `scrapli_netconf` connection uses scrapli v2's native NETCONF support and
+does not require a platform.
 
 
 ```python
@@ -112,14 +112,11 @@ print(result['iosxe-1'][0].result)
 print(result['iosxe-1'][0].scrapli_response.rpc_errors)
 ```
 
-When using the `scrapli-netconf` tasks the result object `result` will be the string of the returned data from the
- device. As with all other `nornir-scrapli` results, the `scrapli_response` object will be assigned to the `Result
- ` object and will contain all of the "normal" `scrapli` response object data (or `scrapli-netconf` response data
- ), such as `elapsed_time_seconds`, `result_raw`, and `rpc_errors`.
-
+For `netconf_edit_config`, `result` contains the reply XML. The native
+`scrapli_response` also exposes `elapsed_time_seconds`, `result_raw` and `rpc_errors`.
 
 
 ## Additional Examples
 
-- [NETCONF Usage](https://github.com/scrapli/nornir_scrapli/tree/master/examples/basic_netconf_usage)
-- [Structured Data](https://github.com/scrapli/nornir_scrapli/tree/master/examples/structured_data)
+- [NETCONF Usage](https://github.com/scrapli/nornir_scrapli/tree/develop/examples/basic_netconf_usage)
+- [Structured Data](https://github.com/scrapli/nornir_scrapli/tree/develop/examples/structured_data)
