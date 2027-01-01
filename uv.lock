@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.10"
 resolution-markers = [
     "python_full_version >= '3.15'",
@@ -2379,15 +2379,15 @@ test = [
 
 [[package]]
 name = "nornir-utils"
-version = "0.3.0"
+version = "0.4.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "colorama" },
     { name = "nornir" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/54/07/58255fceb997c8093253b38a4d1ab90368eefb408c35f61be131e24fe3e9/nornir_utils-0.3.0.tar.gz", hash = "sha256:2519efec3b794ad0d21e6dda65890a9e3304090046c445a65447b72ed4637d50", size = 11068, upload-time = "2026-08-03T09:31:19.52Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/16/2e/93b34f4aa79aeca8df4fee9ac032b44fe5270e36816062a8e8f4109e1c7a/nornir_utils-0.4.0.tar.gz", hash = "sha256:4b69f5e77504e6a990d1f76b257e986f405fd97b0ccb63afc37dc28418c1a3d2", size = 12740, upload-time = "2026-12-23T21:06:11.995Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/a9/b2/d2f0c26ce1af32f9f689def9071efa3e2c0fa1b61093b4b1bfeb893bea12/nornir_utils-0.3.0-py3-none-any.whl", hash = "sha256:483a0702a0ca989d4bac18e0f4213d6451ea7a967ae033f4141cfc2ee82b3659", size = 17201, upload-time = "2026-08-03T09:31:18.431Z" },
+    { url = "https://files.pythonhosted.org/packages/e0/fb/e8a7fd7d7460d986becbc876e5c10c9a5858ad2a907ade143ca106c81059/nornir_utils-0.4.0-py3-none-any.whl", hash = "sha256:d027a55d444387c234be1ce6d63b58de32513d3bb16a130cfd39b89ecb06a6f8", size = 18272, upload-time = "2026-12-23T21:06:10.767Z" },
 ]
 
 [[package]]
