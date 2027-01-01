@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.10"
 resolution-markers = [
     "python_full_version >= '3.15'",
@@ -2254,7 +2254,7 @@ dependencies = [
 
 [package.optional-dependencies]
 asyncio = [
-    { name = "scrapli", extra = ["asyncssh"] },
+    { name = "scrapli" },
 ]
 dev = [
     { name = "genie", marker = "python_full_version < '3.15' and sys_platform != 'win32'" },
@@ -2338,7 +2338,7 @@ requires-dist = [
     { name = "pytest-asyncio", marker = "extra == 'dev'", specifier = ">=1.2.0,<2.0.0" },
     { name = "pytest-cov", marker = "extra == 'dev'", specifier = ">=3.0.0,<5.0.0" },
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.16.7,<0.17.0" },
-    { name = "scrapli", specifier = ">=2022.1.30,<2026.2.21" },
+    { name = "scrapli", specifier = ">=2022.1.30,<2026.12.27" },
     { name = "scrapli", extras = ["asyncssh"], marker = "extra == 'asyncio'", specifier = ">=2022.1.30" },
     { name = "scrapli-cfg", specifier = ">=2022.1.30" },
     { name = "scrapli-community", specifier = ">=2021.1.30" },
@@ -3686,16 +3686,15 @@ wheels = [
 
 [[package]]
 name = "scrapli"
-version = "2026.2.20"
+version = "2026.12.26"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/cc/20/5a16997013f9aca4100e41493a93af774b1e73ef2c0fafc312a250b7425a/scrapli-2026.2.20.tar.gz", hash = "sha256:b6f8492110601c11ca8394d8540814464bb97681b87e92b30bb6853b5213558a", size = 104525, upload-time = "2026-02-20T23:42:57.414Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/17/24/724b2f2efd0b79c94b5cfdb14e34891965906e264c502c46d13709b23e49/scrapli-2026.12.26.tar.gz", hash = "sha256:c5bcebbb70cf51c63a9fc62b55b438291d4fdbf443ed19d8ad1d392bf522bdbe", size = 4577167, upload-time = "2026-12-26T19:26:48.318Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/2f/bd/4297e274df5cb43d0e3a85d9a30e7298daa13185f26442ef3f142a047105/scrapli-2026.2.20-py3-none-any.whl", hash = "sha256:abbe6f0d70e9b59166e590a74335781e4b5987a488403e08110ce75321a255af", size = 145891, upload-time = "2026-02-20T23:42:56.113Z" },
-]
-
-[package.optional-dependencies]
-asyncssh = [
-    { name = "asyncssh" },
+    { url = "https://files.pythonhosted.org/packages/9a/b3/bee66ae5336d0b757240c881e6b45200c667ba67c02f7f8eab81b94a14aa/scrapli-2026.12.26-py3-none-macosx_11_0_arm64.whl", hash = "sha256:d9a837e3de2b8b920320ceee262c057916d6a16a77223dc8280a3bf72a44ed0a", size = 2330609, upload-time = "2026-12-26T19:26:37.038Z" },
+    { url = "https://files.pythonhosted.org/packages/6a/bf/ba39a04b38bd000b879641777b5670268693e2239c1c07953ef6c679528d/scrapli-2026.12.26-py3-none-manylinux2010_x86_64.whl", hash = "sha256:6b92bcafc7fd21826283be2a136986a80197f2b621ae433a15e3dd04cf244cbb", size = 6861182, upload-time = "2026-12-26T19:26:38.5Z" },
+    { url = "https://files.pythonhosted.org/packages/99/9a/f893bec03befa6173f624dad3f3c21766a465d0476a10087ff64a1a63c0c/scrapli-2026.12.26-py3-none-manylinux2014_aarch64.whl", hash = "sha256:7bbd7a6c6f0e4a03d71e59c394b6657c7356b7ffe48e95562770c14fe43baf61", size = 15737031, upload-time = "2026-12-26T19:26:40.765Z" },
+    { url = "https://files.pythonhosted.org/packages/b3/c0/51824553bd3efcc22b44cfad167a2c53dfd73d489d3bd6e3ec8e6850acf7/scrapli-2026.12.26-py3-none-musllinux_1_1_aarch64.whl", hash = "sha256:6ad0262de51e8fe08f5aa7783baedbb5c271bd287696bb5c6204cad7a0f4035f", size = 20080895, upload-time = "2026-12-26T19:26:43.695Z" },
+    { url = "https://files.pythonhosted.org/packages/a4/a2/9f515c479c73e62495e59655be7c9dd3cdf80ab7d6d7fd252219674e7343/scrapli-2026.12.26-py3-none-musllinux_1_1_x86_64.whl", hash = "sha256:ff2cd0e6a05557eff7f4b8ac71bc89bcca828df208adc32b745d5cf82e624c1a", size = 11407483, upload-time = "2026-12-26T19:26:46.32Z" },
 ]
 
 [[package]]
